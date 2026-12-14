@@ -42,7 +42,7 @@ implementation is replaced by this patch.
 
 | Consumer     | Exact revision                             | Implemented Experience use                                                                                                     |
 | ------------ | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| Platform     | `faccce9`                                  | Cookie `/v1/me`, scopes, short-lived inference grant create/verify/revoke, passkeys, workspace, tasks and Search               |
-| Knowledge    | `ebf7a59596137df6cd87f19135b8d3c89eef9f62` | Canonical read, projection, review and withdrawal adapters                                                                     |
-| Intelligence | `639ae505c99ebd3482a897cc689eb67c4b761672` | Exact JSON/SSE lifecycle, replay, recovery and stop adapter; calls remain fail-closed without Platform inference authorization |
+| Platform     | `1d56ff159b629195a705d35bde927934e30005ac` | Cookie `/v1/me`, scopes, short-lived inference grants, Search hits and canonical citation metadata                              |
+| Knowledge    | `f5fce91`                                  | Canonical contribution/intake, stable revision reuse, projection, review and withdrawal                                        |
+| Intelligence | `2db8afcde825de31932254379ba8086c663876de` | Actual answer/proposal output with exact source/revision citations; no executable actions                                       |
 | Contracts    | `2fb3e7333f5c49e39e1a226c8fcefbabe0b90f09` | Schema shapes used by the adapters                                                                                             |

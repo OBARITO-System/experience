@@ -1,0 +1,235 @@
+const {
+  parseCommand,
+  registerService,
+  correctService,
+  reviewService,
+  searchService,
+} = require('./search');
+
+const config = {
+  knowledge: {
+    origin: 'https://knowledge.obarito.test',
+    timeoutMs: 5000,
+    searchProjectionRetries: 0,
+    searchProjectionDelayMs: 0,
+  },
+  platform: { origin: 'https://platform.obarito.test', timeoutMs: 5000 },
+};
+
+const rights = {
+  retrieve: true,
+  redistribute: true,
+  commercialize: false,
+  train: false,
+  publicAuthorized: true,
+};
+
+const response = (body, headers = {}) => ({
+  ok: true,
+  status: 200,
+  headers: { get: (name) => headers[name] ?? null },
+  json: async () => body,
+});
+
+describe('OBARITO Search Intelligence commands', () => {
+  it('parses only explicit service commands with strict JSON payloads', () => {
+    const payload = {
+      kind: 'service',
+      label: 'Caller service',
+      aliases: [],
+      language: 'en',
+      predicate: 'description',
+      value: 'Caller-supplied description',
+      attribution: 'Caller',
+      rights,
+    };
+    expect(parseCommand(`/obarito service register ${JSON.stringify(payload)}`)).toEqual({
+      kind: 'register',
+      payload,
+    });
+    expect(parseCommand('Tell me about a service')).toBeUndefined();
+    expect(() =>
+      parseCommand('/obarito service register {"kind":"service","label":null}'),
+    ).toThrow();
+  });
+
+  it('creates an entity then submits a real Knowledge intake with entity ETag', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce(response({ id: 'entity-1' }, { etag: '"7"' }))
+      .mockResolvedValueOnce(
+        response({
+          id: 'contribution-1',
+          entityId: 'entity-1',
+          revisionId: 'revision-1',
+          state: 'pending',
+        }),
+      )
+      .mockResolvedValueOnce(response({ id: 'entity-1', version: 7 }));
+    const command = parseCommand(
+      `/obarito service register ${JSON.stringify({
+        kind: 'service',
+        label: 'Caller service',
+        aliases: [],
+        language: 'en',
+        predicate: 'description',
+        value: 'Caller-supplied description',
+        attribution: 'Caller',
+        rights,
+      })}`,
+    );
+    const result = await registerService({ command, config, fetcher });
+    expect(result.id).toBe('revision-1');
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      'https://knowledge.obarito.test/v1/knowledge/intake/text',
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'if-match': '"7"' }),
+        body: expect.stringContaining('"entityId":"entity-1"'),
+      }),
+    );
+    expect(result.actions[0]).toMatchObject({
+      capability: 'knowledge.review',
+      pendingApproval: true,
+      metadata: {
+        revisionId: 'revision-1',
+        ifMatch: '"1"',
+        entityId: 'entity-1',
+        entityVersion: 7,
+      },
+    });
+  });
+
+  it('reuses the exact entity and version for correction', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          id: 'correction-1',
+          entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+          revisionId: 'revision-2',
+          state: 'pending',
+        }),
+      )
+      .mockResolvedValueOnce(response({ id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde', version: 9 }));
+    const command = parseCommand(
+      `/obarito service correct ${JSON.stringify({
+        entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+        entityVersion: 8,
+        language: 'en',
+        predicate: 'description',
+        value: 'Corrected by caller',
+        attribution: 'Caller correction',
+        rights,
+        query: 'find the corrected service',
+      })}`,
+    );
+    const result = await correctService({ command, config, fetcher });
+    expect(result.actions[0].metadata.query).toBe('find the corrected service');
+    expect(fetcher).toHaveBeenNthCalledWith(
+      1,
+      expect.any(String),
+      expect.objectContaining({ headers: expect.objectContaining({ 'if-match': '"8"' }) }),
+    );
+  });
+
+  it('reviews and loads the exact publication projection, never a duplicate entity', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce(
+        response(
+          { id: 'review-1', decision: 'approve' },
+          { location: '/v1/knowledge/publications/publication-1' },
+        ),
+      )
+      .mockResolvedValueOnce(
+        response({
+          publication: { id: 'publication-1', revisionId: 'revision-2', state: 'published' },
+          revision: { id: 'revision-2' },
+          entity: { id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde' },
+          sources: [{ id: 'source-1' }],
+          claim: { sourceIds: ['source-1'] },
+        }),
+      );
+    const command = parseCommand(
+      `/obarito service review ${JSON.stringify({
+        revisionId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+        ifMatch: '"1"',
+        decision: 'approve',
+        note: 'Verified',
+        audience: 'public',
+        query: 'find the corrected service',
+      })}`,
+    );
+    const result = await reviewService({ command, config, fetcher });
+    expect(result.payload).toBe('find the corrected service');
+    expect(result.publication.publication.id).toBe('publication-1');
+  });
+
+  it('calls tenant Search with the exact Platform contract and no identity header', async () => {
+    const fetcher = jest.fn().mockResolvedValue(
+      response({
+        items: [
+          {
+            id: 'search-1',
+            publicationId: 'publication-1',
+            revisionId: 'revision-2',
+            citation: { sourceId: 'source-1', revisionId: 'revision-2' },
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    const query = {
+      query: 'find a service',
+      scope: 'tenant',
+      languages: ['en'],
+      limit: 10,
+      cursor: null,
+      filters: {},
+    };
+    await searchService({ query, config, fetcher, session: 'opaque-cookie' });
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://platform.obarito.test/v1/search',
+      expect.objectContaining({
+        headers: expect.objectContaining({ cookie: 'obarito_session=opaque-cookie' }),
+        body: JSON.stringify(query),
+      }),
+    );
+  });
+
+  it('waits for the exact publication before allowing rediscovery', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce(response({ items: [], nextCursor: null }))
+      .mockResolvedValueOnce(
+        response({
+          items: [{ publicationId: 'publication-2', revisionId: 'revision-2' }],
+          nextCursor: null,
+        }),
+      );
+    const items = await searchService({
+      query: {
+        query: 'find the corrected service',
+        scope: 'tenant',
+        languages: ['en'],
+        limit: 10,
+        cursor: null,
+        filters: {},
+      },
+      config: {
+        ...config,
+        knowledge: {
+          ...config.knowledge,
+          searchProjectionRetries: 1,
+          searchProjectionDelayMs: 0,
+        },
+      },
+      fetcher,
+      session: 'opaque-cookie',
+      expectedPublicationId: 'publication-2',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(items[0].publicationId).toBe('publication-2');
+  });
+});

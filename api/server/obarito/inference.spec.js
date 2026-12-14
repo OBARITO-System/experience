@@ -230,6 +230,30 @@ describe('OBARITO inference adapter', () => {
       actions: [],
       status: 'completed',
     });
+    const enriched = validResult(base, 'run-1', config, [
+      {
+        publicationId: 'publication-1',
+        observedAt: '2026-01-01T00:00:00Z',
+        verificationStatus: 'verified',
+        qualityStatus: 'current',
+        citation: {
+          entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+          claimId: 'claim-1',
+          sourceId: 'source-1',
+          revisionId: 'revision-1',
+          uri: 'knowledge://source-1',
+          label: 'Canonical source',
+        },
+      },
+    ]);
+    expect(enriched?.citations[0]).toMatchObject({
+      entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+      claimId: 'claim-1',
+      publicationId: 'publication-1',
+      observedAt: '2026-01-01T00:00:00Z',
+      verificationStatus: 'verified',
+      qualityStatus: 'current',
+    });
     expect(
       validResult({ ...base, proposal: { ...base.proposal, actions: [{}] } }, 'run-1', config),
     ).toBeUndefined();

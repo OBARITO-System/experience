@@ -15,6 +15,11 @@ const platform = origin('OBARITO_PLATFORM_URL');
 const intelligence = origin('OBARITO_INTELLIGENCE_URL');
 const cookie = required('OBARITO_SESSION_COOKIE');
 const model = required('OBARITO_MODEL_ID');
+const registrationInput = JSON.parse(required('OBARITO_SERVICE_REGISTRATION_JSON'));
+const correctionInput = JSON.parse(required('OBARITO_SERVICE_CORRECTION_JSON'));
+const discoveryInput = JSON.parse(required('OBARITO_SEARCH_QUERY_JSON'));
+const reviewNote = required('OBARITO_REVIEW_NOTE');
+const reviewAudience = required('OBARITO_REVIEW_AUDIENCE');
 const cookieHeader = `obarito_session=${cookie}`;
 
 const request = async (url, options = {}) => {
@@ -32,6 +37,39 @@ const expectOk = async (response, label) => {
   const detail = await response.text();
   throw new Error(`${label} failed: HTTP ${response.status}${detail ? ` ${detail}` : ''}`);
 };
+
+const resultMarker = async (response, label) => {
+  await expectOk(response, label);
+  const stream = await response.text();
+  const marker = stream.match(/<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/);
+  if (!marker || !stream.includes('data: [DONE]')) {
+    throw new Error(`${label} did not complete with a typed result marker`);
+  }
+  return JSON.parse(Buffer.from(marker[1], 'base64url').toString('utf8'));
+};
+
+const command = async (kind, payload) =>
+  resultMarker(
+    await request(new URL('/api/obarito/v1/chat/completions', experience), {
+      method: 'POST',
+      headers: {
+        accept: 'text/event-stream',
+        'content-type': 'application/json',
+        cookie: cookieHeader,
+      },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        messages: [
+          {
+            role: 'user',
+            content: `/obarito service ${kind} ${JSON.stringify(payload)}`,
+          },
+        ],
+      }),
+    }),
+    `Experience ${kind}`,
+  );
 
 const health = async (base, label) => {
   const response = await request(new URL('/health/ready', base));
@@ -119,37 +157,42 @@ try {
     throw new Error('Platform grant verification did not permit the exact actor and tenant');
   }
 
-  const inference = await request(new URL('/api/obarito/v1/chat/completions', experience), {
-    method: 'POST',
-    headers: {
-      accept: 'text/event-stream',
-      'content-type': 'application/json',
-      cookie: cookieHeader,
-    },
-    body: JSON.stringify({
-      model,
-      stream: true,
-      messages: [{ role: 'user', content: 'Verify the real OBARITO CI journey.' }],
-    }),
+  const registered = await command('register', registrationInput);
+  const registerAction = registered.actions?.find(
+    (action) => action.capability === 'knowledge.review',
+  );
+  const registeredRevision = registerAction?.metadata?.revisionId;
+  if (!registeredRevision) throw new Error('Registration did not return a review revision action');
+
+  const discovered = await command('review', {
+    revisionId: registeredRevision,
+    ifMatch: registerAction.metadata.ifMatch,
+    decision: 'approve',
+    note: reviewNote,
+    audience: reviewAudience,
+    query: discoveryInput.query,
   });
-  await expectOk(inference, 'Experience inference');
-  const stream = await inference.text();
-  const marker = stream.match(/<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/);
-  if (!marker || !stream.includes('data: [DONE]')) {
-    throw new Error('Experience inference did not complete with a typed result marker');
-  }
-  const result = JSON.parse(Buffer.from(marker[1], 'base64url').toString('utf8'));
   if (
-    result?.schemaVersion !== 1 ||
-    result.kind !== 'text' ||
-    typeof result.id !== 'string' ||
-    typeof result.content !== 'string' ||
-    result.status !== 'completed' ||
-    !Array.isArray(result.citations) ||
-    !Array.isArray(result.actions) ||
-    result.actions.length !== 0
+    discovered?.schemaVersion !== 1 ||
+    discovered.kind !== 'text' ||
+    typeof discovered.id !== 'string' ||
+    typeof discovered.content !== 'string' ||
+    discovered.status !== 'completed' ||
+    !Array.isArray(discovered.citations) ||
+    discovered.citations.length === 0
   ) {
     throw new Error('Experience returned an invalid typed result');
+  }
+  if (
+    !discovered.citations.every(
+      (citation) =>
+        citation.entityId &&
+        citation.publicationId &&
+        citation.observedAt &&
+        citation.qualityStatus,
+    )
+  ) {
+    throw new Error('Discovery result is missing canonical typed evidence');
   }
 
   const revokedResponse = await request(new URL(`${grantUrl.pathname}/verify`, platform), {
@@ -167,6 +210,38 @@ try {
     );
   }
 
+  const corrected = await command('correct', {
+    ...correctionInput,
+    entityId: registerAction.metadata.entityId,
+    entityVersion: registerAction.metadata.entityVersion,
+  });
+  const correctionAction = corrected.actions?.find(
+    (action) => action.capability === 'knowledge.review',
+  );
+  if (!correctionAction?.metadata?.revisionId) {
+    throw new Error('Correction did not return a review revision action');
+  }
+  const revised = await command('review', {
+    revisionId: correctionAction.metadata.revisionId,
+    ifMatch: correctionAction.metadata.ifMatch,
+    decision: 'approve',
+    note: reviewNote,
+    audience: reviewAudience,
+    query: discoveryInput.query,
+  });
+  const revisedCitation = revised.citations?.[0];
+  const initialCitation = discovered.citations[0];
+  if (!revisedCitation?.revisionId || revisedCitation.revisionId === initialCitation.revisionId) {
+    throw new Error('Revised discovery did not cite a new Knowledge revision');
+  }
+  if (
+    !revisedCitation.entityId ||
+    !revisedCitation.publicationId ||
+    !revisedCitation.qualityStatus
+  ) {
+    throw new Error('Revised discovery did not preserve typed evidence');
+  }
+
   const saved = await request(new URL('/api/platform/workspace/outputs', experience), {
     method: 'POST',
     headers: {
@@ -175,12 +250,12 @@ try {
       cookie: cookieHeader,
     },
     body: JSON.stringify({
-      name: `OBARITO-${result.id}.txt`,
+      name: `OBARITO-${revised.id}.txt`,
       mediaType: 'text/plain',
-      content: result.content,
+      content: revised.content,
       provenance: {
         source: 'experience-ci-journey',
-        resultId: result.id,
+        resultId: revised.id,
         grantId: grant.id,
       },
       expiresInSeconds: 60,
@@ -200,7 +275,7 @@ try {
     headers: { cookie: cookieHeader },
   });
   await expectOk(download, 'Platform workspace output download');
-  if ((await download.text()) !== result.content) {
+  if ((await download.text()) !== revised.content) {
     throw new Error('Workspace output download did not match the real inference result');
   }
 
@@ -210,7 +285,9 @@ try {
       identityId: identity.id,
       tenantId: identity.tenantId,
       grantId: grant.id,
-      inferenceResult: result.id,
+      inferenceResult: revised.id,
+      initialRevisionId: initialCitation.revisionId,
+      revisedRevisionId: revisedCitation.revisionId,
       workspaceOutput: output.id,
     }),
   );

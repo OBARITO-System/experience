@@ -21,6 +21,7 @@ export type ResultAction = {
   version: string | number;
   pendingApproval: boolean;
   label?: string;
+  metadata?: Record<string, unknown>;
 };
 
 export type ObaritoResult = {
@@ -28,7 +29,19 @@ export type ObaritoResult = {
   kind: ResultKind;
   id: string;
   content: unknown;
-  citations?: Array<{ sourceId: string; revisionId: string }>;
+  citations?: Array<{
+    sourceId: string;
+    revisionId: string;
+    entityId?: string;
+    claimId?: string;
+    publicationId?: string;
+    sourceIds?: string[];
+    observedAt?: string;
+    verificationStatus?: string;
+    qualityStatus?: string;
+    uri?: string;
+    label?: string;
+  }>;
   actions?: ResultAction[];
   status: string;
 };
@@ -52,6 +65,7 @@ const validAction = (value: unknown): value is ResultAction =>
   (typeof value.version === 'string' || typeof value.version === 'number') &&
   typeof value.pendingApproval === 'boolean' &&
   (value.label == null || text(value.label)) &&
+  (value.metadata == null || object(value.metadata)) &&
   !Object.keys(value).some((key) => /script|url|javascript/i.test(key));
 
 const validContent = (kind: ResultKind, content: unknown): boolean => {

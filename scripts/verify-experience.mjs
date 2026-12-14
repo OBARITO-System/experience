@@ -48,6 +48,7 @@ const commands = [
       'server/obarito/knowledge.spec.js',
       'server/obarito/platform.spec.js',
       'server/obarito/session.spec.js',
+      'server/obarito/search.spec.js',
       'server/obarito/surface.spec.js',
     ],
   },
@@ -62,6 +63,7 @@ const commands = [
       'src/components/obarito/SaveResult.spec.tsx',
       'src/components/obarito/Knowledge.spec.tsx',
       'src/components/obarito/Account.spec.tsx',
+      'src/components/obarito/Actions.spec.tsx',
     ],
   },
 ];

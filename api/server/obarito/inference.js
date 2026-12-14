@@ -2,6 +2,13 @@ const crypto = require('crypto');
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 const { COOKIE, sessionValue } = require('./session');
+const {
+  correctService,
+  parseCommand,
+  registerService,
+  reviewService,
+  searchService,
+} = require('./search');
 
 const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
@@ -67,9 +74,9 @@ const buildRun = ({ actor, config, request, language }) => {
     locale: locale(language),
     input: {
       text: request.text,
-      evidence: [],
+      evidence: request.evidence ?? [],
     },
-    requiresEvidence: false,
+    requiresEvidence: (request.evidence?.length ?? 0) > 0,
     budget: {
       maxInputTokens: config.gateway.maxInputTokens,
       maxOutputTokens: request.maxOutputTokens,
@@ -193,7 +200,7 @@ const revokeGrant = async ({ authorization, config, fetcher }) => {
   }
 };
 
-const validResult = (body, runId, config) => {
+const validResult = (body, runId, config, searchItems = []) => {
   if (
     !body ||
     body.schemaVersion !== '1.0.0' ||
@@ -228,7 +235,22 @@ const validResult = (body, runId, config) => {
     kind: 'text',
     id: body.runId,
     content: body.proposal.content,
-    citations: body.proposal.citations,
+    citations: body.proposal.citations.map((citation) => {
+      const hit = searchItems.find(
+        (item) =>
+          item?.citation?.sourceId === citation.sourceId &&
+          item?.citation?.revisionId === citation.revisionId,
+      );
+      return {
+        ...hit?.citation,
+        sourceId: citation.sourceId,
+        revisionId: citation.revisionId,
+        ...(hit?.publicationId ? { publicationId: hit.publicationId } : {}),
+        ...(hit?.observedAt ? { observedAt: hit.observedAt } : {}),
+        ...(hit?.verificationStatus ? { verificationStatus: hit.verificationStatus } : {}),
+        ...(hit?.qualityStatus ? { qualityStatus: hit.qualityStatus } : {}),
+      };
+    }),
     actions: [],
     status: 'completed',
   };
@@ -344,6 +366,40 @@ const completion = (body, result) => ({
   },
 });
 
+const directCompletion = (result, stream) => {
+  const id = `obarito-command-${crypto.randomUUID()}`;
+  if (stream) {
+    return `${chunk(id, marker(result))}${chunk(id, undefined, 'stop')}data: [DONE]\n\n`;
+  }
+  return {
+    id,
+    object: 'chat.completion',
+    created: Math.floor(Date.now() / 1000),
+    model: 'OBARITO',
+    choices: [
+      {
+        index: 0,
+        message: { role: 'assistant', content: marker(result) },
+        finish_reason: 'stop',
+      },
+    ],
+  };
+};
+
+const evidenceFrom = (items) =>
+  items
+    .map((item) => {
+      const sourceId = item?.citation?.sourceId;
+      if (typeof sourceId !== 'string' || typeof item?.revisionId !== 'string') return;
+      return {
+        sourceId,
+        revisionId: item.revisionId,
+        authorization: 'allowed',
+        text: `${item.title ?? ''}\n${item.snippet ?? ''}`.trim(),
+      };
+    })
+    .filter(Boolean);
+
 const chunk = (id, content, finish = null) =>
   `data: ${JSON.stringify({
     id: `obarito-${id}`,
@@ -389,6 +445,108 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       request = readRequest(req.body, config);
     } catch {
       return safeError(res, 400, 'INVALID_INFERENCE_REQUEST');
+    }
+    let command;
+    try {
+      command = parseCommand(request.text);
+    } catch (error) {
+      return safeError(res, 400, error.code ?? 'INVALID_COMMAND');
+    }
+
+    if (command?.kind === 'register') {
+      try {
+        const result = await registerService({ command, config, fetcher });
+        const output = directCompletion(result, request.stream);
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
+      } catch (error) {
+        return safeError(res, 503, error.code ?? 'SERVICE_REGISTRATION_FAILED');
+      }
+    }
+
+    if (command?.kind === 'correct') {
+      try {
+        const result = await correctService({ command, config, fetcher });
+        const output = directCompletion(result, request.stream);
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
+      } catch (error) {
+        return safeError(res, 503, error.code ?? 'SERVICE_CORRECTION_FAILED');
+      }
+    }
+
+    if (command?.kind === 'review') {
+      try {
+        const reviewed = await reviewService({ command, config, fetcher });
+        if (!reviewed.payload) {
+          const result = {
+            schemaVersion: 1,
+            kind: 'table',
+            id: reviewed.publication.publication.id,
+            content: {
+              columns: ['Field', 'Value'],
+              rows: [
+                ['Status', reviewed.publication.publication.state],
+                ['Publication', reviewed.publication.publication.id],
+                ['Revision', reviewed.publication.publication.revisionId],
+              ],
+            },
+            citations: [
+              {
+                sourceId: reviewed.publication.sources[0]?.id,
+                revisionId: reviewed.publication.revision.id,
+              },
+            ].filter((citation) => citation.sourceId),
+            actions: [],
+            status: reviewed.publication.publication.state,
+          };
+          const output = directCompletion(result, request.stream);
+          if (!request.stream) return res.status(200).json(output);
+          res.status(200).type(SSE_TYPE);
+          return res.end(output);
+        }
+        request.text = reviewed.payload;
+        const searchItems = await searchService({
+          query: {
+            query: reviewed.payload,
+            scope: 'tenant',
+            languages: ['en'],
+            limit: 10,
+            cursor: null,
+            filters: {},
+          },
+          config,
+          fetcher,
+          session: sessionValue(req),
+          expectedPublicationId: reviewed.publication?.publication?.id,
+        });
+        request.searchItems = searchItems;
+        request.evidence = evidenceFrom(searchItems);
+        if (request.evidence.length === 0) {
+          return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');
+        }
+      } catch (error) {
+        return safeError(res, 503, error.code ?? 'SERVICE_REVIEW_FAILED');
+      }
+    } else if (command?.kind === 'discover') {
+      try {
+        request.text = command.payload.query;
+        const searchItems = await searchService({
+          query: command.payload,
+          config,
+          fetcher,
+          session: sessionValue(req),
+        });
+        request.searchItems = searchItems;
+        request.evidence = evidenceFrom(searchItems);
+        if (request.evidence.length === 0) {
+          return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');
+        }
+      } catch (error) {
+        return safeError(res, 503, error.code ?? 'SERVICE_DISCOVERY_FAILED');
+      }
     }
     const run = buildRun({
       actor: req.obaritoActor,
@@ -499,7 +657,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
         return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
       }
     }
-    const result = validResult(body, run.runId, config);
+    const result = validResult(body, run.runId, config, request.searchItems);
     if (!result) return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
 
     const output = completion(body, result);

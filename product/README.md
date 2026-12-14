@@ -22,6 +22,8 @@ OBARITO_INFERENCE_TIMEOUT_MS=300000
 OBARITO_MAX_STREAM_BYTES=2097152
 OBARITO_PLATFORM_TIMEOUT_MS=5000
 OBARITO_KNOWLEDGE_TIMEOUT_MS=5000
+OBARITO_SEARCH_PROJECTION_RETRIES=8
+OBARITO_SEARCH_PROJECTION_DELAY_MS=500
 
 DOMAIN_SERVER=https://experience.example
 ALLOW_SOCIAL_LOGIN=false
@@ -94,11 +96,35 @@ OBARITO_PLATFORM_URL
 OBARITO_INTELLIGENCE_URL
 OBARITO_SESSION_COOKIE
 OBARITO_MODEL_ID
+OBARITO_SERVICE_REGISTRATION_JSON
+OBARITO_SERVICE_CORRECTION_JSON
+OBARITO_SEARCH_QUERY_JSON
+OBARITO_REVIEW_NOTE
+OBARITO_REVIEW_AUDIENCE
 ```
 
 `OBARITO_SESSION_COOKIE` is the raw value of the synthetic `obarito_session` cookie, not a client
 identity header. The command fails nonzero when any service, entitlement scope, grant binding,
 inference stream, revocation proof, or workspace download is absent; it does not skip.
+
+The registration/correction values are caller-provided. The verifier injects only the returned
+entity and revision bindings; it does not include a fixed service, price, phrase, or answer.
+
+## Conversational Search Intelligence commands
+
+The existing composer accepts explicit, JSON-shaped commands:
+
+```text
+/obarito service register <CreateKnowledgeService JSON>
+/obarito service discover <SearchQuery JSON>
+/obarito service correct <CreateKnowledgeCorrection JSON>
+```
+
+These are Experience-owned command routes, not model-generated executable actions. Registration
+creates a Knowledge entity and source intake; correction reuses the returned entity/version;
+review/publish is a separate explicit user action. A completed review with a discovery query
+reruns Platform Search and sends its exact source/revision evidence to Intelligence, producing a
+new persisted assistant answer with the revised citation.
 
 ## Runtime evidence
 

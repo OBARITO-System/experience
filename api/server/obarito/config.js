@@ -5,6 +5,8 @@ const DEFAULT_MAX_INPUT_TOKENS = 16000;
 const DEFAULT_MAX_COST_MINOR_UNITS = 0;
 const DEFAULT_MAX_STREAM_BYTES = 2 * 1024 * 1024;
 const DEFAULT_PLATFORM_TIMEOUT_MS = 5000;
+const DEFAULT_SEARCH_PROJECTION_RETRIES = 8;
+const DEFAULT_SEARCH_PROJECTION_DELAY_MS = 500;
 const PLATFORM_PATHS = {
   signIn: '/sign-in',
   createAccount: '/create-account',
@@ -191,6 +193,20 @@ const getExperienceConfig = (env = process.env) => {
         DEFAULT_PLATFORM_TIMEOUT_MS,
         1000,
         30000,
+      ),
+      searchProjectionRetries: parseInteger(
+        env,
+        'OBARITO_SEARCH_PROJECTION_RETRIES',
+        DEFAULT_SEARCH_PROJECTION_RETRIES,
+        0,
+        30,
+      ),
+      searchProjectionDelayMs: parseInteger(
+        env,
+        'OBARITO_SEARCH_PROJECTION_DELAY_MS',
+        DEFAULT_SEARCH_PROJECTION_DELAY_MS,
+        0,
+        5000,
       ),
     },
     public: {

@@ -4,6 +4,7 @@ import { parseResult } from './result';
 import SaveResult from './SaveResult';
 import useStartup from './useStartup';
 import { useLocalize } from '~/hooks';
+import Actions from './Actions';
 
 type ResultProps = {
   content: string;
@@ -94,17 +95,32 @@ function Result({ result }: { result: ObaritoResult }) {
         <ul className="text-text-secondary mt-2 list-disc space-y-1 ps-5 text-xs">
           {result.citations.map((citation) => (
             <li key={`${citation.sourceId}:${citation.revisionId}`}>
-              {citation.sourceId} · {citation.revisionId}
+              <span>{citation.label ?? citation.sourceId}</span>
+              <span className="block">
+                {citation.entityId && `${localize('com_obarito_entity')}: ${citation.entityId} · `}
+                {citation.revisionId}
+              </span>
+              {citation.publicationId && (
+                <span className="block">
+                  {localize('com_obarito_publication')}: {citation.publicationId}
+                </span>
+              )}
+              {citation.qualityStatus && (
+                <span className="block">
+                  {localize('com_obarito_quality')}: {citation.qualityStatus}
+                  {citation.verificationStatus ? ` · ${citation.verificationStatus}` : ''}
+                </span>
+              )}
+              {citation.observedAt && (
+                <span className="block">
+                  {localize('com_obarito_observed')}: {citation.observedAt}
+                </span>
+              )}
             </li>
           ))}
         </ul>
       )}
-      {result.actions?.map((action, index) => (
-        <p key={`${action.capability}-${index}`} className="text-text-secondary mt-1 text-xs">
-          {action.label ?? action.capability} · {action.version}
-          {action.pendingApproval ? ` · ${localize('com_obarito_approval_required')}` : ''}
-        </p>
-      ))}
+      <Actions result={result} />
       <SaveResult result={result} />
     </section>
   );

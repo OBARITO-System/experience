@@ -3,6 +3,7 @@ import { ThemeSelector } from '@librechat/client';
 import { TStartupConfig } from 'librechat-data-provider';
 import type { CSSProperties } from 'react';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
+import { experience } from '~/components/obarito/config';
 import { hasPublishedPolicies } from '~/utils/policies';
 import { TranslationKeys, useLocalize } from '~/hooks';
 import SocialLoginRender from './SocialLoginRender';
@@ -149,7 +150,7 @@ function AuthLayout({
           )}
           {children}
           {!hasStartupConfigError && renderRouteError()}
-          {showsSocialLogin && (
+          {showsSocialLogin && !experience(startupConfig) && (
             <SocialLoginRender startupConfig={startupConfig} showPasskey={isLogin} />
           )}
           {statesConsentBelowProviders && <LegalConsent startupConfig={startupConfig} />}

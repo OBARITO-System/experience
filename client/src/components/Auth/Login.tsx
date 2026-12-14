@@ -9,6 +9,7 @@ import { getLoginError, persistRedirectToSession } from '~/utils';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
 import SocialButton from '~/components/Auth/SocialButton';
 import { hasPublishedPolicies } from '~/utils/policies';
+import AuthLinks from '~/components/obarito/AuthLinks';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { useAuthImage } from './image';
 import { useLocalize } from '~/hooks';
@@ -210,6 +211,7 @@ function Login() {
           </a>
         </p>
       )}
+      {startupConfig != null && <AuthLinks config={startupConfig} />}
     </>
   );
 }

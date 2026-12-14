@@ -47,8 +47,10 @@ const { hasCapability, getHeldCapabilities } = require('~/server/middleware/role
 const { getLdapConfig } = require('~/server/services/Config/ldap');
 const { getRumConfig } = require('~/server/services/Config/rum');
 const { getAppConfig } = require('~/server/services/Config/app');
+const { createConfigAdapter } = require('~/server/obarito/config');
 
 const router = express.Router();
+const experience = createConfigAdapter();
 const emailLoginEnabled =
   process.env.ALLOW_EMAIL_LOGIN === undefined || isEnabled(process.env.ALLOW_EMAIL_LOGIN);
 const passwordResetEnabled = isEnabled(process.env.ALLOW_PASSWORD_RESET);
@@ -134,7 +136,7 @@ function buildPreLoginPayload() {
     payload.ldap = ldap;
   }
 
-  return payload;
+  return experience.preLogin(payload);
 }
 
 /**
@@ -245,11 +247,14 @@ router.get('/', async function (req, res) {
 
     if (!req.user) {
       const baseConfig = await resolvePreLoginAppConfig(getAppConfig);
+      experience.validate(baseConfig);
 
       /** @type {Partial<TStartupConfig>} */
       const payload = {
         ...preLoginPayload,
-        socialLogins: baseConfig?.registration?.socialLogins ?? defaultSocialLogins,
+        socialLogins: experience.socialLogins(
+          baseConfig?.registration?.socialLogins ?? defaultSocialLogins,
+        ),
         turnstile: baseConfig?.turnstileConfig,
         productTracking: req.productTracking,
         rum: getRumConfig(baseConfig?.config?.telemetry),
@@ -257,7 +262,7 @@ router.get('/', async function (req, res) {
       };
 
       const interfaceConfig = baseConfig?.interfaceConfig;
-      const preLoginInterface = buildPreLoginInterface(interfaceConfig);
+      const preLoginInterface = buildPreLoginInterface(experience.interface(interfaceConfig));
       if (preLoginInterface) {
         payload.interface = preLoginInterface;
       }
@@ -279,6 +284,7 @@ router.get('/', async function (req, res) {
       }),
       loadConversationListLimits(getAppConfig),
     ]);
+    experience.validate(appConfig);
     const codeEnvironmentDecisionVersion = resolveCodeEnvironmentDecisionVersion(
       process.env.CODE_ENVIRONMENT_DECISION_VERSION,
     );
@@ -332,9 +338,11 @@ router.get('/', async function (req, res) {
       ...getConversationTitleCapabilities(appConfig?.interfaceConfig),
       conversationListLimits,
       sharedLinksSnapshotFilesEnabled: sharedLinksEnabled && isFileSnapshotEnabled(appConfig),
-      socialLogins: appConfig?.registration?.socialLogins ?? defaultSocialLogins,
+      socialLogins: experience.socialLogins(
+        appConfig?.registration?.socialLogins ?? defaultSocialLogins,
+      ),
       projects: appConfig?.projects,
-      interface: withSafePolicyLinks(appConfig?.interfaceConfig),
+      interface: withSafePolicyLinks(experience.interface(appConfig?.interfaceConfig)),
       titleGenerationTiming: resolveTitleTiming({
         appConfig,
         endpoint: EModelEndpoint.agents,
@@ -413,7 +421,7 @@ router.get('/', async function (req, res) {
       }
     }
 
-    return res.status(200).send(payload);
+    return res.status(200).send(experience.postLogin(payload));
   } catch (err) {
     logger.error('Error in startup config', err);
     return res.status(500).send({ error: 'Failed to load startup config' });

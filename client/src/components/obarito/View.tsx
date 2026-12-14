@@ -1,0 +1,128 @@
+import type { ObaritoResult } from './result';
+import MarkdownLite from '~/components/Chat/Messages/Content/MarkdownLite';
+import { parseResult } from './result';
+import useStartup from './useStartup';
+import { useLocalize } from '~/hooks';
+
+type ResultProps = {
+  content: string;
+  renderMarkdown: (content: string) => React.ReactNode;
+};
+
+function Scalar({ value }: { value: unknown }) {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return <>{String(value)}</>;
+  }
+  return <pre className="break-words whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>;
+}
+
+function Table({ content }: { content: ObaritoResult['content'] }) {
+  const table = content as { columns: string[]; rows: unknown[][] };
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr>
+            {table.columns.map((column) => (
+              <th key={column} scope="col" className="border-border-medium border p-2 text-start">
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, index) => (
+            <tr key={index}>
+              {table.columns.map((_column, column) => (
+                <td key={column} className="border-border-medium border p-2 align-top">
+                  <Scalar value={Array.isArray(row) ? row[column] : undefined} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Content({ result }: { result: ObaritoResult }) {
+  if (result.kind === 'text' || result.kind === 'document') {
+    return <MarkdownLite content={String(result.content)} />;
+  }
+  if (result.kind === 'code') {
+    return (
+      <pre className="overflow-x-auto rounded-md p-3 text-sm">
+        <code>{String(result.content)}</code>
+      </pre>
+    );
+  }
+  if (result.kind === 'list') {
+    return (
+      <ul className="list-disc space-y-1 ps-5">
+        {(result.content as unknown[]).map((value, index) => (
+          <li key={index}>
+            <Scalar value={value} />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (result.kind === 'table') {
+    return <Table content={result.content} />;
+  }
+  return (
+    <pre className="overflow-x-auto rounded-md p-3 text-sm break-words whitespace-pre-wrap">
+      {JSON.stringify(result.content, null, 2)}
+    </pre>
+  );
+}
+
+function Result({ result }: { result: ObaritoResult }) {
+  const localize = useLocalize();
+  return (
+    <section
+      className="border-border-medium my-3 rounded-md border p-3"
+      aria-label={localize('com_obarito_result')}
+      data-result-id={result.id}
+      data-result-kind={result.kind}
+      data-result-status={result.status}
+    >
+      <Content result={result} />
+      {result.citations && (
+        <p className="text-text-secondary mt-2 text-xs">
+          {localize('com_obarito_result_sources', { 0: result.citations.length })}
+        </p>
+      )}
+      {result.actions?.map((action, index) => (
+        <p key={`${action.capability}-${index}`} className="text-text-secondary mt-1 text-xs">
+          {action.label ?? action.capability} · {action.version}
+          {action.pendingApproval ? ` · ${localize('com_obarito_approval_required')}` : ''}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+export default function ObaritoResultView({ content, renderMarkdown }: ResultProps) {
+  const { data: config } = useStartup();
+  const localize = useLocalize();
+  const parsed = parseResult(content);
+  const experience = (config as (typeof config & { experience?: unknown }) | undefined)?.experience;
+  if (!experience || !parsed) {
+    return <>{renderMarkdown(content)}</>;
+  }
+  if (!parsed.ok) {
+    return (
+      <p role="alert" className="text-status-error">
+        {localize('com_obarito_result_invalid')}
+      </p>
+    );
+  }
+  return (
+    <>
+      {parsed.prefix && renderMarkdown(parsed.prefix)}
+      <Result result={parsed.result} />
+    </>
+  );
+}

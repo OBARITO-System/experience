@@ -27,6 +27,7 @@ import ApprovalProvider from './Messages/Content/ApprovalContext';
 import { preloadMessages, renderMessages } from './Messages/load';
 import ConversationStarters from './Input/ConversationStarters';
 import ProjectBadge from '~/components/Projects/ProjectBadge';
+import ObaritoComposer from '~/components/obarito/Composer';
 import { OwnerTextProvider } from './Messages/PrivateText';
 import { TargetContext } from '~/Providers/TargetContext';
 import PlaygroundHost from './Playground/Host';
@@ -34,7 +35,6 @@ import useTarget from '~/hooks/Chat/target';
 import { useAddedResponse } from '~/hooks';
 import Presentation from './Presentation';
 import WelcomeBackdrop from './Backdrop';
-import ChatForm from './Input/ChatForm';
 import { TraceSurface } from './Trace';
 import Lia from '~/components/Lia';
 import Watching from './Watching';
@@ -79,6 +79,7 @@ type ChatViewScreenProps = Required<Pick<ChatViewProps, 'index' | 'routePending'
     enterToSend: boolean;
     autoSendText: number;
     speechSettingsInitialized: boolean;
+    speechToText: boolean;
     centerFormOnLanding: boolean;
     landingFooter: ReturnType<typeof useLandingFooter>;
     configuredFooter: ReturnType<typeof useConfiguredFooter>;
@@ -100,6 +101,7 @@ function ChatViewScreen({
   enterToSend,
   autoSendText,
   speechSettingsInitialized,
+  speechToText,
   centerFormOnLanding,
   landingFooter,
   configuredFooter,
@@ -140,10 +142,11 @@ function ChatViewScreen({
         /* Typing a first message is the cue that the list is next. */
         <div className="contents" onFocusCapture={warmMessages}>
           {!isLanding && <Watching conversationId={conversationId} isSubmitting={isSubmitting} />}
-          <ChatForm
+          <ObaritoComposer
             index={index}
             routePending={routePending}
             placeholder={placeholder}
+            voice={speechToText}
             project={composerProject}
             isLandingPage={isLanding}
             enterToSend={enterToSend}
@@ -287,6 +290,7 @@ function ChatViewPane({
                             enterToSend={enterToSend}
                             autoSendText={autoSendText}
                             speechSettingsInitialized={speechSettingsInitialized}
+                            speechToText={speechToText}
                             centerFormOnLanding={centerFormOnLanding}
                             landingFooter={landingFooter}
                             configuredFooter={configuredFooter}

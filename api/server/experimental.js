@@ -144,6 +144,9 @@ const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const requireJwtAuth = require('./middleware/requireJwtAuth');
 const noIndex = require('./middleware/noIndex');
 const agentEventMethods = require('~/models');
+const { getExperienceConfig, validateAppConfig } = require('./obarito/config');
+const { denyAlternateSurfaces, denyDirectOAuth } = require('./obarito/surface');
+const { createInferenceRouter } = require('./obarito/inference');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
 configureFileConfigRegexEngine();
@@ -644,6 +647,8 @@ if (cluster.isMaster) {
     /* Route modules build their rate limiters as they load, so they load only after the
      * startup checks have applied `rateLimits` from librechat.yaml. */
     const routes = require('./routes');
+    const experience = getExperienceConfig();
+    if (experience) validateAppConfig(appConfig, experience);
 
     /** Load index.html for SPA serving */
     const indexPath = path.join(appConfig.paths.dist, 'index.html');
@@ -768,9 +773,17 @@ if (cluster.isMaster) {
     }
 
     app.use(capabilityContextMiddleware);
+    if (experience) {
+      app.use('/oauth', denyDirectOAuth);
+    }
 
     /** Routes */
     app.use('/oauth', preAuthTenantMiddleware, routes.oauth);
+    if (experience) {
+      app.use('/api', denyAlternateSurfaces);
+      app.use('/api', preAuthTenantMiddleware);
+      app.use('/api/obarito', createInferenceRouter({ config: experience }));
+    }
     app.use('/api', attachAuditPolicy);
     app.use('/api/auth', preAuthTenantMiddleware, routes.auth);
     app.use('/api/insights', routes.insights);

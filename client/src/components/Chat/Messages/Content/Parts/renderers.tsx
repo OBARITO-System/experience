@@ -6,6 +6,7 @@ import type {
   MessagePartsFilePreviewProps,
 } from '~/hooks/Chat/contract';
 import MessageIcon from '~/components/Share/MessageIcon';
+import ObaritoResult from '~/components/obarito/View';
 import FilePreviewDialog from '../FilePreviewDialog';
 import { setAppPartRenderers } from './slots';
 import MarkdownLite from '../MarkdownLite';
@@ -20,12 +21,15 @@ setAppPartRenderers({
     variant,
     isLatestMessage,
     codeExecution,
-  }: MessagePartsMarkdownProps) =>
-    variant === 'lite' ? (
-      <MarkdownLite content={content} codeExecution={codeExecution} />
-    ) : (
-      <Markdown content={content} isLatestMessage={isLatestMessage} />
-    ),
+  }: MessagePartsMarkdownProps) => {
+    const render = (value: string) =>
+      variant === 'lite' ? (
+        <MarkdownLite content={value} codeExecution={codeExecution} />
+      ) : (
+        <Markdown content={value} isLatestMessage={isLatestMessage} />
+      );
+    return <ObaritoResult content={content} renderMarkdown={render} />;
+  },
   renderAgentIcon: (agent: AgentDisplay | undefined) => (
     <MessageIcon message={agentMessage} agent={agent} />
   ),

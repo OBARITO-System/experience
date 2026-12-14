@@ -7,6 +7,7 @@ const {
   tenantContextMiddleware,
   isTwoFactorEnrollmentRequired,
 } = require('@librechat/api');
+const obarito = require('~/server/obarito/auth');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -17,23 +18,28 @@ const hasPassportStrategy = (strategy) =>
 const optionalJwtAuth = (req, res, next) => {
   const cookieHeader = req.headers.cookie;
   const tokenProvider = cookieHeader ? cookies.parse(cookieHeader).token_provider : null;
-  const useOpenIdJwt =
+  const useOpenIdJwt = obarito.useOpenId(
     tokenProvider === 'openid' &&
-    isEnabled(process.env.OPENID_REUSE_TOKENS) &&
-    hasPassportStrategy('openidJwt');
+      isEnabled(process.env.OPENID_REUSE_TOKENS) &&
+      hasPassportStrategy('openidJwt'),
+  );
   const callback = (err, user) => {
     if (err) {
       return next(err);
     }
     if (user) {
-      return continueAfterOptionalAuth(
-        req,
-        res,
-        next,
-        user,
-        useOpenIdJwt ? 'openidJwt' : 'jwt',
-        tenantContextMiddleware,
-        { clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
+      req.user = user;
+      req.authStrategy = useOpenIdJwt ? 'openidJwt' : 'jwt';
+      return obarito.complete(req, res, next, () =>
+        continueAfterOptionalAuth(
+          req,
+          res,
+          next,
+          user,
+          useOpenIdJwt ? 'openidJwt' : 'jwt',
+          tenantContextMiddleware,
+          { clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
+        ),
       );
     }
     next();

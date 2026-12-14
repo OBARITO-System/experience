@@ -20,6 +20,7 @@ const {
 } = require('@librechat/api');
 const { getAppConfig } = require('~/server/services/Config');
 const { getUserById } = require('~/models');
+const obarito = require('~/server/obarito/auth');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -44,14 +45,13 @@ const getAuthStrategies = (req) => {
   const openIdReuseUserId = getValidOpenIdReuseUserId(parsedCookies.openid_user_id);
   const useOpenIdJwt =
     tokenProvider === 'openid' && openidJwtAvailable && openIdReuseUserId != null;
-
   return {
     tokenProvider,
     tokenSource: getAuthTokenSource(req),
     openidReuseEnabled,
     openidJwtAvailable,
     openIdReuseUserId,
-    strategies: useOpenIdJwt ? ['openidJwt', 'jwt'] : ['jwt'],
+    strategies: obarito.strategies(useOpenIdJwt ? ['openidJwt', 'jwt'] : ['jwt']),
   };
 };
 
@@ -196,7 +196,10 @@ const requireJwtAuth = (req, res, next) => {
           ...(info?.code === ACCOUNT_DELETION_CODE && { code: ACCOUNT_DELETION_CODE }),
         });
       }
-      if (strategy === 'openidJwt' && getAuthenticatedUserId(user) !== openIdReuseUserId) {
+      if (
+        strategy === 'openidJwt' &&
+        !obarito.matchesReuseUser(getAuthenticatedUserId(user), openIdReuseUserId)
+      ) {
         if (index + 1 < strategies.length) {
           logOpenIdFallbackAttempt({
             fallbackStrategy: strategies[index + 1],
@@ -211,14 +214,16 @@ const requireJwtAuth = (req, res, next) => {
       req.user = user;
       req.authStrategy = strategy;
       logFallbackSuccess(strategy);
-      return requiredTwoFactorGate(req, res, next, () => {
-        tenantContextMiddleware(req, res, (tenantErr) => {
-          if (tenantErr) {
-            return next(tenantErr);
-          }
-          afterTermsGate(requireJwtTermsAcceptance, refreshCloudFrontCookies)(req, res, next);
-        });
-      });
+      return obarito.complete(req, res, next, () =>
+        requiredTwoFactorGate(req, res, next, () => {
+          tenantContextMiddleware(req, res, (tenantErr) => {
+            if (tenantErr) {
+              return next(tenantErr);
+            }
+            afterTermsGate(requireJwtTermsAcceptance, refreshCloudFrontCookies)(req, res, next);
+          });
+        }),
+      );
     })(req, res, next);
   };
 

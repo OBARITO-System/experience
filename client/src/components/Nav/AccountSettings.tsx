@@ -20,6 +20,7 @@ import { ArchivedChatsModal } from '~/components/Nav/SettingsTabs/General/Archiv
 import { filesDialogTriggerAtom, showFilesDialogAtom } from '~/store/filesDialog';
 import useDirection, { inlineSide } from '~/hooks/Nav/useDirection';
 import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
+import ObaritoMenuItems from '~/components/obarito/MenuItems';
 import { useEventSetupAccess } from '~/data-provider/Events';
 import { ACTIVITY_PATH } from '~/components/Workspace/paths';
 import { useGetStartupConfig } from '~/data-provider';
@@ -199,6 +200,7 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
           }
         />
         <Menu.MenuSeparator className="bg-surface-hover -mx-1 my-1 h-px border-0" />
+        <ObaritoMenuItems config={startupConfig} />
         <HelpSubmenu
           helpAndFaqURL={startupConfig?.helpAndFaqURL}
           termsOfServiceURL={termsOfServiceUrl}

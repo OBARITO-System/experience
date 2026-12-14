@@ -164,6 +164,9 @@ const {
 const staticCache = require('./utils/staticCache');
 const noIndex = require('./middleware/noIndex');
 const agentEventMethods = require('~/models');
+const { getExperienceConfig, validateAppConfig } = require('./obarito/config');
+const { denyAlternateSurfaces, denyDirectOAuth } = require('./obarito/surface');
+const { createInferenceRouter } = require('./obarito/inference');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
 configureFileConfigRegexEngine();
@@ -428,6 +431,8 @@ const startServer = async () => {
   /* Route modules build their rate limiters as they load, so they load only after the
    * startup checks have applied `rateLimits` from librechat.yaml. */
   const routes = require('./routes');
+  const experience = getExperienceConfig();
+  if (experience) validateAppConfig(appConfig, experience);
 
   const indexPath = path.join(appConfig.paths.dist, 'index.html');
   let indexHTML = fs.readFileSync(indexPath, 'utf8');
@@ -575,11 +580,19 @@ const startServer = async () => {
 
   /* Per-request capability cache — must be registered before any route that calls hasCapability */
   app.use(capabilityContextMiddleware);
+  if (experience) {
+    app.use('/oauth', denyDirectOAuth);
+  }
 
   /* Pre-auth tenant context for unauthenticated routes that need tenant scoping.
    * The reverse proxy / auth gateway sets `X-Tenant-Id` header for multi-tenant deployments. */
   app.use('/oauth', preAuthTenantMiddleware, routes.oauth);
   /* API Endpoints */
+  if (experience) {
+    app.use('/api', denyAlternateSurfaces);
+    app.use('/api', preAuthTenantMiddleware);
+    app.use('/api/obarito', createInferenceRouter({ config: experience }));
+  }
   app.use('/api', attachAuditPolicy);
   app.use('/api/auth', preAuthTenantMiddleware, routes.auth);
   app.use('/api/insights', routes.insights);

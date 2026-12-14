@@ -1,0 +1,40 @@
+# OBARITO patch provenance
+
+## Preserved upstream
+
+| Area                                                                                       | Upstream owner                                       | Policy                                     | License         |
+| ------------------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------ | --------------- |
+| Conversation rendering, streaming, stop/retry/edit/branch, history, Markdown and artifacts | LibreChat `d4e85d2205c78413ee27d631d7e3b7313556f21d` | Adopt; no replacement implementation       | MIT             |
+| Conversation and message storage                                                           | MongoDB 8.0.20 / LibreChat Mongo methods             | Adopt                                      | SSPL-1.0 / MIT  |
+| Conversation search projection                                                             | Meilisearch 1.35.1 / LibreChat search                | Adopt                                      | MIT / open core |
+| OpenID signature and audience verification                                                 | LibreChat OpenID JWT middleware                      | Adopt with OBARITO strategy selection hook | MIT             |
+
+## OBARITO-owned overlay
+
+| Path                             | Owner      | Behavior                                                                                              |
+| -------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------- |
+| `api/server/obarito/`            | Experience | Strict deployment config, canonical gateway identity, one inference bridge, hidden alternate surfaces |
+| `client/src/components/obarito/` | Experience | Brand links, composer copy, typed inert Result renderer                                               |
+| `client/public/obarito/`         | Experience | OBARITO graphical mark                                                                                |
+| `product/`                       | Experience | Deployment YAML, patch queue, verification and provenance                                             |
+
+## Minimal upstream hooks
+
+Every change outside the paths above is an integration seam; it calls an overlay-owned adapter
+instead of carrying product behavior.
+
+| File                                                                                  | Why the hook is unavoidable                                                                                                               |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `api/server/index.js`, `api/server/experimental.js`                                   | Server startup must mount the Experience middleware and inference route before API 404s and alternate routes.                             |
+| `api/server/middleware/requireJwtAuth.js`, `api/server/middleware/optionalJwtAuth.js` | Authentication must select the existing verified OpenID strategy and forbid local JWT fallback.                                           |
+| `api/strategies/openIdJwtStrategy.js`                                                 | A verified Platform bearer with no Experience mapping is provisioned by subject and tenant through the product adapter.                   |
+| `api/server/routes/config.js`                                                         | Startup is the upstream-owned public config boundary; it delegates branding, public links and endpoint assertions to the overlay adapter. |
+| `client/src/components/Auth/AuthLayout.tsx`, `client/src/components/Auth/Login.tsx`   | Existing auth screens must replace alternate providers/local forms with Platform-owned links.                                             |
+| `client/src/components/Nav/AccountSettings.tsx`                                       | Existing accessible account menu is the deterministic surface for Platform controls.                                                      |
+| `client/src/components/Chat/ChatView.tsx`                                             | Existing composer is wrapped without replacing chat, transport or history.                                                                |
+| `client/src/components/Chat/Messages/Content/Parts/renderers.tsx`                     | Existing Markdown renderer delegates the exact inert Result marker to the product adapter.                                                |
+| `client/src/locales/en/translation.json`                                              | Visible product strings use the existing localization system; only English was added.                                                     |
+| `package.json`                                                                        | Adds the required `verify:experience` acceptance command.                                                                                 |
+
+No upstream conversation persistence, stream, message, attachment, artifact, search, or model
+implementation is replaced by this patch.

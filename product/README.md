@@ -78,12 +78,27 @@ npm run verify:experience
 
 The command validates this YAML against the product boundary, then runs the focused API and client
 security tests. Platform revocation is rechecked on every Experience API request through `/v1/me`.
-Intelligence currently remains unprovisioned and renders an explicit unavailable state. Knowledge
-production authentication is not wired, so the adapter preserves 503 without substituting data.
+Intelligence currently remains unprovisioned outside an explicitly supplied real runtime and
+renders an explicit unavailable state. Knowledge production authentication is not wired, so the
+adapter preserves 503 without substituting data.
 Real partner credentials and Platform event delivery are not simulated. The named
 `verify:experience:journey` command runs only against an explicit real Platform-cookie environment
 and refuses to claim success unless the entitlement grant, inference, and workspace download all
 complete.
+
+CI must provide all of:
+
+```text
+OBARITO_EXPERIENCE_URL
+OBARITO_PLATFORM_URL
+OBARITO_INTELLIGENCE_URL
+OBARITO_SESSION_COOKIE
+OBARITO_MODEL_ID
+```
+
+`OBARITO_SESSION_COOKIE` is the raw value of the synthetic `obarito_session` cookie, not a client
+identity header. The command fails nonzero when any service, entitlement scope, grant binding,
+inference stream, revocation proof, or workspace download is absent; it does not skip.
 
 ## Runtime evidence
 

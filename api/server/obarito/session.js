@@ -21,6 +21,7 @@ const parseActor = (value) => {
   const locale = text(value.locale, 64);
   const status = text(value.status, 64);
   const version = value.version;
+  const scopes = value.scopes;
   if (
     !identityId ||
     !tenantId ||
@@ -29,7 +30,9 @@ const parseActor = (value) => {
     !locale ||
     status !== 'active' ||
     !Number.isSafeInteger(version) ||
-    version < 1
+    version < 1 ||
+    !Array.isArray(scopes) ||
+    !scopes.every((scope) => text(scope, 128))
   ) {
     return;
   }
@@ -41,10 +44,11 @@ const parseActor = (value) => {
     locale,
     status,
     version,
+    scopes: [...new Set(scopes)],
   };
 };
 
-const cookieHeader = (req) => {
+const sessionValue = (req) => {
   const raw = req.headers.cookie;
   if (typeof raw === 'string') {
     const value = cookies.parse(raw)[COOKIE];
@@ -100,7 +104,7 @@ const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
 
   return async (req, res, next) => {
     stripIdentityHeaders(req.headers);
-    const session = cookieHeader(req);
+    const session = sessionValue(req);
     if (!session) return next();
 
     const controller = new AbortController();
@@ -170,5 +174,6 @@ module.exports = {
   COOKIE,
   createSessionMiddleware,
   parseActor,
+  sessionValue,
   stripIdentityHeaders,
 };

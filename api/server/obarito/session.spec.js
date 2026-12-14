@@ -35,6 +35,7 @@ const actor = {
   locale: 'en',
   status: 'active',
   version: 1,
+  scopes: ['inference:answer'],
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
 };
@@ -55,8 +56,10 @@ describe('OBARITO Platform session', () => {
       locale: actor.locale,
       status: actor.status,
       version: actor.version,
+      scopes: actor.scopes,
     });
     expect(parseActor({ ...actor, tenantId: undefined })).toBeUndefined();
+    expect(parseActor({ ...actor, scopes: undefined })).toBeUndefined();
     const headers = { 'x-tenant-id': 'forged', cookie: 'other=value' };
     stripIdentityHeaders(headers);
     expect(headers).toEqual({ cookie: 'other=value' });

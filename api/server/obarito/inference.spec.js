@@ -2,9 +2,16 @@ jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (_req, _res, next) => next(),
 }));
 
-const { buildRun, readEvents, readRequest, validResult } = require('./inference');
+const {
+  authorizeInference,
+  buildRun,
+  readEvents,
+  readRequest,
+  validResult,
+} = require('./inference');
 
 const config = {
+  origin: 'https://experience.obarito.test',
   gateway: {
     modelId: 'obarito-primary',
     modelDigest: `sha256:${'a'.repeat(64)}`,
@@ -13,6 +20,10 @@ const config = {
     maxInputTokens: 16000,
     maxCostMinorUnits: 0,
     timeoutMs: 300000,
+  },
+  platform: {
+    grantsUrl: 'https://platform.obarito.test/v1/inference/grants',
+    timeoutMs: 5000,
   },
 };
 
@@ -68,6 +79,116 @@ describe('OBARITO inference adapter', () => {
         outputTokenEstimate: 512,
       },
     });
+  });
+
+  it('creates and immediately verifies an actor, tenant and cookie-bound Platform grant', async () => {
+    const grant = {
+      id: 'grant-1',
+      actorId: 'identity-1',
+      tenantId: 'tenant-1',
+      sessionId: 'session-1',
+      audience: 'experience',
+      scope: 'inference:answer',
+    };
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 201, json: async () => grant })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          permitted: true,
+          grantId: grant.id,
+          actorId: grant.actorId,
+          tenantId: grant.tenantId,
+          sessionId: grant.sessionId,
+          audience: grant.audience,
+          scope: grant.scope,
+        }),
+      });
+    const authorization = await authorizeInference({
+      actor: {
+        identityId: 'identity-1',
+        tenantId: 'tenant-1',
+        scopes: ['inference:answer'],
+      },
+      config,
+      fetcher,
+      req: { headers: { cookie: 'obarito_session=opaque' } },
+    });
+    expect(authorization.permitted).toBe(true);
+    expect(fetcher).toHaveBeenNthCalledWith(
+      1,
+      config.platform.grantsUrl,
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          cookie: 'obarito_session=opaque',
+          origin: config.origin,
+        }),
+        body: JSON.stringify({
+          audience: 'experience',
+          scope: 'inference:answer',
+          expiresInSeconds: 60,
+        }),
+      }),
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      `${config.platform.grantsUrl}/grant-1/verify`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('denies inference without an explicit server-derived scope', async () => {
+    const fetcher = jest.fn();
+    await expect(
+      authorizeInference({
+        actor: { identityId: 'identity-1', tenantId: 'tenant-1', scopes: [] },
+        config,
+        fetcher,
+        req: { headers: { cookie: 'obarito_session=opaque' } },
+      }),
+    ).resolves.toEqual({
+      permitted: false,
+      status: 503,
+      code: 'INFERENCE_SCOPE_UNAVAILABLE',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('revokes a grant when immediate verification is denied', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: 'grant-1',
+          actorId: 'identity-1',
+          tenantId: 'tenant-1',
+          sessionId: 'session-1',
+          audience: 'experience',
+          scope: 'inference:answer',
+        }),
+      })
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+    const authorization = await authorizeInference({
+      actor: {
+        identityId: 'identity-1',
+        tenantId: 'tenant-1',
+        scopes: ['inference:answer'],
+      },
+      config,
+      fetcher,
+      req: { headers: { cookie: 'obarito_session=opaque' } },
+    });
+    expect(authorization).toMatchObject({ permitted: false, status: 403 });
+    expect(fetcher).toHaveBeenNthCalledWith(
+      3,
+      `${config.platform.grantsUrl}/grant-1`,
+      expect.objectContaining({ method: 'DELETE' }),
+    );
   });
 
   it('keeps inference unavailable without a server-derived scope', () => {

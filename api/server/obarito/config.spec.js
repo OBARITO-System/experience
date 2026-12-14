@@ -10,6 +10,7 @@ const env = {
   OBARITO_GATEWAY_ORIGIN: 'https://gateway.obarito.test',
   OBARITO_PLATFORM_ORIGIN: 'https://platform.obarito.test',
   OBARITO_KNOWLEDGE_ORIGIN: 'https://knowledge.obarito.test',
+  DOMAIN_SERVER: 'https://experience.obarito.test',
   OBARITO_MODEL_ID: 'obarito-primary',
   OBARITO_MODEL_DIGEST: `sha256:${'a'.repeat(64)}`,
   TRUST_TENANT_HEADER: 'false',

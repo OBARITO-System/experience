@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
+const { COOKIE, sessionValue } = require('./session');
 
 const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
@@ -76,6 +77,120 @@ const buildRun = ({ actor, config, request, language }) => {
       outputTokenEstimate: request.maxOutputTokens,
     },
   };
+};
+
+const authorizeInference = async ({ actor, config, fetcher, req }) => {
+  if (!Array.isArray(actor?.scopes) || !actor.scopes.includes('inference:answer')) {
+    return { permitted: false, status: 503, code: 'INFERENCE_SCOPE_UNAVAILABLE' };
+  }
+  const session = sessionValue(req);
+  if (!session) return { permitted: false, status: 401, code: 'PLATFORM_SESSION_REQUIRED' };
+  const headers = {
+    accept: JSON_TYPE,
+    'content-type': JSON_TYPE,
+    cookie: `${COOKIE}=${session}`,
+    origin: config.origin,
+  };
+  let grant;
+  try {
+    const created = await fetcher(config.platform.grantsUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        audience: 'experience',
+        scope: 'inference:answer',
+        expiresInSeconds: 60,
+      }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.platform.timeoutMs),
+    });
+    if (!created.ok) {
+      return {
+        permitted: false,
+        status: created.status === 403 ? 403 : 503,
+        code: created.status === 403 ? 'INFERENCE_NOT_ENTITLED' : 'PLATFORM_UNAVAILABLE',
+      };
+    }
+    grant = await created.json();
+    if (
+      !grant ||
+      typeof grant.id !== 'string' ||
+      grant.audience !== 'experience' ||
+      grant.scope !== 'inference:answer' ||
+      grant.actorId !== actor.identityId ||
+      grant.tenantId !== actor.tenantId ||
+      typeof grant.sessionId !== 'string'
+    ) {
+      return { permitted: false, status: 502, code: 'PLATFORM_GRANT_INVALID' };
+    }
+    const verified = await fetcher(
+      `${config.platform.grantsUrl}/${encodeURIComponent(grant.id)}/verify`,
+      {
+        method: 'POST',
+        headers,
+        body: '{}',
+        redirect: 'error',
+        signal: AbortSignal.timeout(config.platform.timeoutMs),
+      },
+    );
+    if (!verified.ok) {
+      await revokeGrant({
+        authorization: { permitted: true, grant, session, headers },
+        config,
+        fetcher,
+      });
+      return {
+        permitted: false,
+        status: verified.status === 401 ? 401 : 403,
+        code: verified.status === 401 ? 'PLATFORM_SESSION_REQUIRED' : 'INFERENCE_NOT_ENTITLED',
+      };
+    }
+    const permission = await verified.json();
+    if (
+      permission?.permitted !== true ||
+      permission.grantId !== grant.id ||
+      permission.audience !== 'experience' ||
+      permission.scope !== 'inference:answer' ||
+      permission.actorId !== actor.identityId ||
+      permission.tenantId !== actor.tenantId ||
+      permission.sessionId !== grant.sessionId
+    ) {
+      await revokeGrant({
+        authorization: { permitted: true, grant, session, headers },
+        config,
+        fetcher,
+      });
+      return { permitted: false, status: 403, code: 'INFERENCE_NOT_ENTITLED' };
+    }
+    return { permitted: true, grant, session, headers };
+  } catch {
+    if (grant?.id) {
+      await revokeGrant({
+        authorization: { permitted: true, grant, session, headers },
+        config,
+        fetcher,
+      });
+    }
+    return { permitted: false, status: 503, code: 'PLATFORM_UNAVAILABLE' };
+  }
+};
+
+const revokeGrant = async ({ authorization, config, fetcher }) => {
+  if (!authorization?.permitted || !authorization.grant?.id) return;
+  try {
+    await fetcher(`${config.platform.grantsUrl}/${encodeURIComponent(authorization.grant.id)}`, {
+      method: 'DELETE',
+      headers: {
+        accept: JSON_TYPE,
+        cookie: `${COOKIE}=${authorization.session}`,
+        origin: config.origin,
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.platform.timeoutMs),
+    });
+  } catch {
+    return;
+  }
 };
 
 const validResult = (body, runId, config) => {
@@ -248,7 +363,10 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO inference adapter requires config');
   const router = express.Router();
 
-  router.get('/v1/status', requireJwtAuth, async (_req, res) => {
+  router.get('/v1/status', requireJwtAuth, async (req, res) => {
+    if (!req.obaritoActor?.scopes?.includes('inference:answer')) {
+      return res.status(503).json({ ready: false, code: 'INFERENCE_SCOPE_UNAVAILABLE' });
+    }
     let upstream;
     try {
       upstream = await fetcher(new URL('/health/ready', config.gateway.origin).href, {
@@ -279,6 +397,23 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       language: req.get('accept-language'),
     });
     if (!run) return safeError(res, 503, 'INFERENCE_SCOPE_UNAVAILABLE');
+    const authorization = await authorizeInference({
+      actor: req.obaritoActor,
+      config,
+      fetcher,
+      req,
+    });
+    if (!authorization.permitted) {
+      return safeError(res, authorization.status, authorization.code);
+    }
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      void revokeGrant({ authorization, config, fetcher });
+    };
+    res.once('finish', cleanup);
+    res.once('close', cleanup);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), config.gateway.timeoutMs);
@@ -386,6 +521,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
 module.exports = {
   buildRun,
   createInferenceRouter,
+  authorizeInference,
   readEvents,
   readRequest,
   recoverRun,

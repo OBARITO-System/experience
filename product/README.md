@@ -50,20 +50,21 @@ they are public navigation targets.
 `api/server/obarito` translates LibreChat's internal OpenAI-compatible call to the implemented
 `POST /v1/inference/runs` JSON contract and its optional lifecycle SSE, event replay and run recovery
 routes. Intelligence HEAD `639ae505c99ebd3482a897cc689eb67c4b761672` passed real artifact-backed JSON,
-SSE and recovery verification with the pinned Qwen manifest. Experience still fails closed before
-calling it when Platform does not provide a server-side `inference:answer` authorization projection;
-the current Platform HEAD deliberately does not expose one. A completed proposal is rendered as an
-inert typed `Result` with exact source and revision citations. Knowledge's implemented read/review
-routes are exposed through `/api/obarito/knowledge`; the current production auth boundary returns 503
-without substituting data.
+SSE and recovery verification with the pinned Qwen manifest. Before each call, Experience requires
+`inference:answer` in server-derived `/v1/me.scopes`, creates a short-lived Platform grant and
+immediately verifies its exact actor, tenant, session and audience. It fails closed on entitlement
+absence, grant denial, mismatch or revocation. A completed proposal is rendered as an inert typed
+`Result` with exact source and revision citations. Knowledge's implemented read/review routes are
+exposed through `/api/obarito/knowledge`; the current production auth boundary returns 503 without
+substituting data.
 
 ## Patch queue
 
 1. **Checkpoint 1:** UI/endpoint isolation, typed results, disabled incompatible model/admin/tool
    surfaces, focused security/a11y tests.
 2. **Checkpoint 2 (this overlay):** Platform passkey/cookie session, revocation checks, workspace
-   outputs/assets/tasks, canonical Knowledge read/review/publication, and explicit Intelligence
-   unavailable state.
+   outputs/assets/tasks, canonical Knowledge read/review/publication, and entitlement-bound
+   Intelligence JSON/SSE/recovery.
 3. Voice, Search, Sites, and delegated event delivery after those consumer interfaces are real.
 4. Full A02/A05, localization snapshots, real browser a11y, and Lighthouse with deployed services.
 
@@ -79,6 +80,17 @@ The command validates this YAML against the product boundary, then runs the focu
 security tests. Platform revocation is rechecked on every Experience API request through `/v1/me`.
 Intelligence currently remains unprovisioned and renders an explicit unavailable state. Knowledge
 production authentication is not wired, so the adapter preserves 503 without substituting data.
-Real partner credentials and Platform event delivery are not simulated. The real Intelligence
-artifact is independently verified, but a full browser journey remains blocked until Platform ships
-the delegated cookie-to-`inference:answer` projection.
+Real partner credentials and Platform event delivery are not simulated. The named
+`verify:experience:journey` command runs only against an explicit real Platform-cookie environment
+and refuses to claim success unless the entitlement grant, inference, and workspace download all
+complete.
+
+## Runtime evidence
+
+- 2026-12-14: Intelligence `639ae505c99ebd3482a897cc689eb67c4b761672` was started with the
+  committed Windows llama.cpp bundle and Qwen GGUF. `npm run verify:real-inference` passed actual
+  JSON, lifecycle SSE, stop/recovery behavior and returned the Qwen text in 21.465s.
+- 2026-12-14: the full Experience journey was not claimed. The Platform fixture could not be
+  started on this host because its only PostgreSQL instance lacks the required `postgis` and
+  `vector` extensions and Docker is unavailable. No entitlement cookie or provider result was
+  fabricated; the journey verifier remains gated by named runtime variables and real responses.

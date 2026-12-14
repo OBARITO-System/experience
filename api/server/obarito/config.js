@@ -110,6 +110,7 @@ const getExperienceConfig = (env = process.env) => {
   const gatewayOrigin = parseOrigin(env, 'OBARITO_GATEWAY_ORIGIN');
   const platformOrigin = parseOrigin(env, 'OBARITO_PLATFORM_ORIGIN');
   const knowledgeOrigin = parseOrigin(env, 'OBARITO_KNOWLEDGE_ORIGIN');
+  const experienceOrigin = parseOrigin(env, 'DOMAIN_SERVER');
   const modelId = parseModel(env);
   const modelDigest = required(env, 'OBARITO_MODEL_DIGEST');
   if (!/^sha256:[a-f0-9]{64}$/.test(modelDigest)) {
@@ -166,12 +167,14 @@ const getExperienceConfig = (env = process.env) => {
     identity: {
       mode: 'platform-session',
     },
+    origin: experienceOrigin,
     platform: {
       origin: platformOrigin,
       meUrl: new URL('/v1/me', platformOrigin).href,
       passkeyOptionsUrl: new URL('/v1/auth/passkeys/authenticate/options', platformOrigin).href,
       passkeyVerifyUrl: new URL('/v1/auth/passkeys/authenticate/verify', platformOrigin).href,
       sessionsUrl: new URL('/v1/sessions', platformOrigin).href,
+      grantsUrl: new URL('/v1/inference/grants', platformOrigin).href,
       timeoutMs: parseInteger(
         env,
         'OBARITO_PLATFORM_TIMEOUT_MS',

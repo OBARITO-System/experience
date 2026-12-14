@@ -1,7 +1,6 @@
 jest.mock(
   '@librechat/api',
   () => ({
-    isEnabled: (value) => value === 'true',
     tenantContextMiddleware: (_req, _res, next) => next(),
   }),
   { virtual: true },
@@ -15,18 +14,24 @@ describe('OBARITO auth selection', () => {
     else process.env.OBARITO_EXPERIENCE_ENABLED = original;
   });
 
-  it('preserves upstream strategy selection when disabled', () => {
+  it('preserves upstream authentication when disabled', () => {
     delete process.env.OBARITO_EXPERIENCE_ENABLED;
-    expect(obarito.strategies(['openidJwt', 'jwt'])).toEqual(['openidJwt', 'jwt']);
-    expect(obarito.useOpenId(false)).toBe(false);
-    expect(obarito.matchesReuseUser('one', 'two')).toBe(false);
+    expect(obarito.requirePlatform({}, {}, jest.fn())).toBe(false);
+    expect(obarito.optionalPlatform({}, {}, jest.fn())).toBe(false);
   });
 
-  it('forbids local JWT fallback and permits a cookie-less delegated bearer', () => {
+  it('requires a Platform session without invoking upstream JWT auth', () => {
     process.env.OBARITO_EXPERIENCE_ENABLED = 'true';
-    expect(obarito.strategies(['jwt'])).toEqual(['openidJwt']);
-    expect(obarito.useOpenId(false)).toBe(true);
-    expect(obarito.matchesReuseUser('one', undefined)).toBe(true);
-    expect(obarito.matchesReuseUser('one', 'two')).toBe(false);
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    expect(obarito.requirePlatform({}, res, jest.fn())).toBe(true);
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('continues an actor validated by the Platform cookie adapter', () => {
+    process.env.OBARITO_EXPERIENCE_ENABLED = 'true';
+    const next = jest.fn();
+    const req = { user: { id: 'user-1' }, obaritoActor: {}, authStrategy: 'platform' };
+    expect(obarito.requirePlatform(req, {}, next)).toBe(true);
+    expect(next).toHaveBeenCalled();
   });
 });

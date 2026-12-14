@@ -16,30 +16,28 @@ const hasPassportStrategy = (strategy) =>
 // but if the user is authenticated, it will set the user object
 // and establish tenant ALS context.
 const optionalJwtAuth = (req, res, next) => {
+  if (obarito.optionalPlatform(req, res, next)) {
+    return;
+  }
   const cookieHeader = req.headers.cookie;
   const tokenProvider = cookieHeader ? cookies.parse(cookieHeader).token_provider : null;
-  const useOpenIdJwt = obarito.useOpenId(
+  const useOpenIdJwt =
     tokenProvider === 'openid' &&
-      isEnabled(process.env.OPENID_REUSE_TOKENS) &&
-      hasPassportStrategy('openidJwt'),
-  );
+    isEnabled(process.env.OPENID_REUSE_TOKENS) &&
+    hasPassportStrategy('openidJwt');
   const callback = (err, user) => {
     if (err) {
       return next(err);
     }
     if (user) {
-      req.user = user;
-      req.authStrategy = useOpenIdJwt ? 'openidJwt' : 'jwt';
-      return obarito.complete(req, res, next, () =>
-        continueAfterOptionalAuth(
-          req,
-          res,
-          next,
-          user,
-          useOpenIdJwt ? 'openidJwt' : 'jwt',
-          tenantContextMiddleware,
-          { clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
-        ),
+      return continueAfterOptionalAuth(
+        req,
+        res,
+        next,
+        user,
+        useOpenIdJwt ? 'openidJwt' : 'jwt',
+        tenantContextMiddleware,
+        { clearCloudFrontCookies, enrollmentRequired: isTwoFactorEnrollmentRequired },
       );
     }
     next();

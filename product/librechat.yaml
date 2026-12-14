@@ -9,8 +9,8 @@ interface:
   modelSelect: false
   parameters: false
   presets: false
-  playground: false
-  multiConvo: false
+  playground: true
+  multiConvo: true
   agents: false
   remoteAgents: false
   prompts: false
@@ -31,10 +31,6 @@ interface:
     externalUrl: ${OBARITO_PLATFORM_ORIGIN}/privacy
   termsOfService:
     externalUrl: ${OBARITO_PLATFORM_ORIGIN}/terms
-
-registration:
-  socialLogins:
-    - openid
 
 endpoints:
   custom:

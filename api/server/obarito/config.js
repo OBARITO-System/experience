@@ -1,7 +1,10 @@
 const DEFAULT_MAX_CONTEXT_CHARS = 40000;
 const DEFAULT_INFERENCE_TIMEOUT_MS = 300000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+const DEFAULT_MAX_INPUT_TOKENS = 16000;
+const DEFAULT_MAX_COST_MINOR_UNITS = 0;
 const DEFAULT_MAX_STREAM_BYTES = 2 * 1024 * 1024;
+const DEFAULT_PLATFORM_TIMEOUT_MS = 5000;
 const PLATFORM_PATHS = {
   signIn: '/sign-in',
   createAccount: '/create-account',
@@ -87,29 +90,14 @@ const parseInteger = (env, key, fallback, min, max) => {
 };
 
 const assertCanonicalIdentity = (env) => {
-  required(env, 'OPENID_ISSUER');
-  required(env, 'OPENID_CLIENT_ID');
-  required(env, 'OPENID_AUDIENCE');
-  required(env, 'OPENID_SESSION_SECRET');
-  if (!isTrue(env.OPENID_REUSE_TOKENS)) {
-    throw new Error('Invalid OBARITO experience config: OPENID_REUSE_TOKENS must be true');
-  }
-  if (!isTrue(env.ALLOW_SOCIAL_LOGIN)) {
-    throw new Error('Invalid OBARITO experience config: ALLOW_SOCIAL_LOGIN must be true');
-  }
-  if (!isTrue(env.TRUST_TENANT_HEADER)) {
-    throw new Error('Invalid OBARITO experience config: TRUST_TENANT_HEADER must be true');
+  if (isTrue(env.TRUST_TENANT_HEADER)) {
+    throw new Error('Invalid OBARITO experience config: TRUST_TENANT_HEADER must be false');
   }
   if (env.ALLOW_EMAIL_LOGIN?.trim().toLowerCase() !== 'false') {
     throw new Error('Invalid OBARITO experience config: ALLOW_EMAIL_LOGIN must be false');
   }
   if (env.ALLOW_REGISTRATION?.trim().toLowerCase() !== 'false') {
     throw new Error('Invalid OBARITO experience config: ALLOW_REGISTRATION must be false');
-  }
-  if (!isTrue(env.OPENID_USE_PKCE) && !env.OPENID_CLIENT_SECRET?.trim()) {
-    throw new Error(
-      'Invalid OBARITO experience config: OPENID_CLIENT_SECRET or OPENID_USE_PKCE is required',
-    );
   }
 };
 
@@ -121,7 +109,12 @@ const getExperienceConfig = (env = process.env) => {
   assertCanonicalIdentity(env);
   const gatewayOrigin = parseOrigin(env, 'OBARITO_GATEWAY_ORIGIN');
   const platformOrigin = parseOrigin(env, 'OBARITO_PLATFORM_ORIGIN');
+  const knowledgeOrigin = parseOrigin(env, 'OBARITO_KNOWLEDGE_ORIGIN');
   const modelId = parseModel(env);
+  const modelDigest = required(env, 'OBARITO_MODEL_DIGEST');
+  if (!/^sha256:[a-f0-9]{64}$/.test(modelDigest)) {
+    throw new Error('Invalid OBARITO experience config: OBARITO_MODEL_DIGEST is invalid');
+  }
   const links = Object.fromEntries(
     Object.entries(PLATFORM_PATHS).map(([key, path]) => [key, new URL(path, platformOrigin).href]),
   );
@@ -132,6 +125,7 @@ const getExperienceConfig = (env = process.env) => {
       runUrl: new URL('/v1/inference/runs', gatewayOrigin).href,
       manifestUrl: new URL(`/v1/models/${encodeURIComponent(modelId)}`, gatewayOrigin).href,
       modelId,
+      modelDigest,
       maxContextChars: parseLimit(env),
       maxOutputTokens: parseInteger(
         env,
@@ -139,6 +133,20 @@ const getExperienceConfig = (env = process.env) => {
         DEFAULT_MAX_OUTPUT_TOKENS,
         1,
         32768,
+      ),
+      maxInputTokens: parseInteger(
+        env,
+        'OBARITO_MAX_INPUT_TOKENS',
+        DEFAULT_MAX_INPUT_TOKENS,
+        1,
+        500000,
+      ),
+      maxCostMinorUnits: parseInteger(
+        env,
+        'OBARITO_MAX_COST_MINOR_UNITS',
+        DEFAULT_MAX_COST_MINOR_UNITS,
+        0,
+        1000000,
       ),
       timeoutMs: parseInteger(
         env,
@@ -156,8 +164,31 @@ const getExperienceConfig = (env = process.env) => {
       ),
     },
     identity: {
-      issuer: required(env, 'OPENID_ISSUER').replace(/\/$/, ''),
-      audience: required(env, 'OPENID_AUDIENCE'),
+      mode: 'platform-session',
+    },
+    platform: {
+      origin: platformOrigin,
+      meUrl: new URL('/v1/me', platformOrigin).href,
+      passkeyOptionsUrl: new URL('/v1/auth/passkeys/authenticate/options', platformOrigin).href,
+      passkeyVerifyUrl: new URL('/v1/auth/passkeys/authenticate/verify', platformOrigin).href,
+      sessionsUrl: new URL('/v1/sessions', platformOrigin).href,
+      timeoutMs: parseInteger(
+        env,
+        'OBARITO_PLATFORM_TIMEOUT_MS',
+        DEFAULT_PLATFORM_TIMEOUT_MS,
+        1000,
+        30000,
+      ),
+    },
+    knowledge: {
+      origin: knowledgeOrigin,
+      timeoutMs: parseInteger(
+        env,
+        'OBARITO_KNOWLEDGE_TIMEOUT_MS',
+        DEFAULT_PLATFORM_TIMEOUT_MS,
+        1000,
+        30000,
+      ),
     },
     public: {
       name: 'OBARITO',
@@ -174,8 +205,8 @@ const restrictInterface = (value = {}, config) => ({
   modelSelect: false,
   parameters: false,
   presets: false,
-  playground: false,
-  multiConvo: false,
+  playground: true,
+  multiConvo: true,
   agents: false,
   remoteAgents: false,
   mcpServers: {
@@ -242,9 +273,10 @@ const createConfigAdapter = (config = getExperienceConfig()) => {
       appTitle: config.public.name,
       emailLoginEnabled: false,
       registrationEnabled: false,
-      socialLoginEnabled: true,
+      socialLoginEnabled: false,
       openidAutoRedirect: false,
-      passkeyLoginEnabled: false,
+      openidLoginEnabled: false,
+      passkeyLoginEnabled: true,
       passwordResetEnabled: false,
       emailEnabled: false,
       twoFactorAuthenticationRequired: false,

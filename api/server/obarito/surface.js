@@ -25,12 +25,17 @@ const BLOCKED_AUTH = [
   '/auth/requestPasswordReset',
   '/auth/resetPassword',
   '/auth/2fa',
-  '/auth/passkey',
+  '/auth/cloudfront/refresh',
+  '/auth/graph-token',
+  '/auth/sharepoint-download',
 ];
 
 const blocked = (path, method = 'GET') =>
   BLOCKED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)) ||
   BLOCKED_AUTH.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)) ||
+  (path.startsWith('/auth/passkey') &&
+    path !== '/auth/passkey/login/options' &&
+    path !== '/auth/passkey/login/verify') ||
   (path.startsWith('/user/') && path !== '/user') ||
   (path === '/user' && method !== 'GET');
 

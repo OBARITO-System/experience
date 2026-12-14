@@ -29,7 +29,6 @@ const {
 } = require('@librechat/api');
 const { updateUser, findUser } = require('~/models');
 const getLogStores = require('~/cache/getLogStores');
-const { provision } = require('~/server/obarito/provision');
 
 const findUserWithDeletionFence = withAuthUserDeletionFence(findUser);
 
@@ -180,14 +179,7 @@ const openIdJwtLogin = (openIdConfig) => {
                 strategyName: 'openIdJwtLogin',
               }),
             );
-        let { user, error, migration } = lookupResult;
-
-        if (!user && !error) {
-          user = await provision({ payload, openidIssuer });
-          if (user) {
-            lookupResult.user = user;
-          }
-        }
+        const { user, error, migration } = lookupResult;
 
         if (error) {
           done(null, false, { message: error });

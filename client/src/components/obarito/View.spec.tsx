@@ -2,6 +2,11 @@
 import { render, screen } from '@testing-library/react';
 import Result from './View';
 
+jest.mock('./SaveResult', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 const mockStartup = {
   appTitle: 'OBARITO',
   experience: {

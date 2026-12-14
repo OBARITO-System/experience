@@ -2,15 +2,17 @@ jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (_req, _res, next) => next(),
 }));
 
-const { handleGatewayEvent, readRequest } = require('./inference');
+const { buildRun, readEvents, readRequest, validResult } = require('./inference');
 
 const config = {
   gateway: {
     modelId: 'obarito-primary',
+    modelDigest: `sha256:${'a'.repeat(64)}`,
     maxContextChars: 1000,
     maxOutputTokens: 4096,
+    maxInputTokens: 16000,
+    maxCostMinorUnits: 0,
     timeoutMs: 300000,
-    maxStreamBytes: 1024,
   },
 };
 
@@ -22,109 +24,135 @@ describe('OBARITO inference adapter', () => {
           model: 'obarito-primary',
           messages: [{ role: 'user', content: 'hello' }],
           max_tokens: 999999,
+          stream: true,
         },
         config,
       ),
     ).toEqual({
-      messages: [{ role: 'user', content: 'hello' }],
+      text: 'hello',
       maxOutputTokens: 4096,
+      stream: true,
     });
     expect(() =>
       readRequest({ model: 'other', messages: [{ role: 'user', content: 'hello' }] }, config),
     ).toThrow();
   });
 
-  it('drops replayed stream sequences and renders typed results as inert data', () => {
-    const writes = [];
-    const res = { write: (value) => writes.push(value) };
-    const state = { seq: 2, terminal: false };
-    handleGatewayEvent(
-      {
-        seq: 2,
-        runId: 'run-1',
-        kind: 'delta',
-        at: '2026-01-01T00:00:00Z',
-        payload: 'old',
+  it('builds the exact implemented Intelligence request from Platform actor data', () => {
+    const run = buildRun({
+      actor: {
+        identityId: 'identity-1',
+        tenantId: 'tenant-1',
+        scopes: ['inference:answer'],
       },
-      state,
-      res,
       config,
-    );
-    handleGatewayEvent(
-      {
-        seq: 3,
-        runId: 'run-1',
-        kind: 'result',
-        at: '2026-01-01T00:00:01Z',
-        payload: { schemaVersion: 1 },
+      request: { text: 'hello', maxOutputTokens: 512 },
+      language: 'en-US,en;q=0.9',
+    });
+    expect(run).toMatchObject({
+      schemaVersion: '1.0.0',
+      role: 'generation',
+      purpose: 'answer',
+      actor: {
+        subjectId: 'identity-1',
+        tenantId: 'tenant-1',
+        scopes: ['inference:answer'],
       },
-      state,
-      res,
-      config,
-    );
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain('OBARITO_RESULT');
-    expect(writes[0]).not.toContain('<script');
+      locale: 'en-US',
+      input: { text: 'hello', evidence: [] },
+      requiresEvidence: false,
+      budget: {
+        maxInputTokens: 16000,
+        maxOutputTokens: 512,
+        maxCostMinorUnits: 0,
+        outputTokenEstimate: 512,
+      },
+    });
   });
 
-  it('does not claim completion for a missing terminal event', () => {
-    const res = { write: jest.fn() };
-    const state = { seq: -1, terminal: false };
-    handleGatewayEvent(
-      {
-        seq: 0,
-        runId: 'run-1',
-        kind: 'delta',
-        at: '2026-01-01T00:00:00Z',
-        payload: 'hello',
-      },
-      state,
-      res,
-      config,
-    );
-    expect(state.terminal).toBe(false);
-    expect(res.write).toHaveBeenCalledWith(expect.stringContaining('hello'));
-  });
-
-  it('rejects an event from another run or without its transport fields', () => {
-    const res = { write: jest.fn() };
-    const state = { seq: 0, runId: 'run-1', terminal: false };
-    handleGatewayEvent(
-      {
-        seq: 1,
-        runId: 'run-2',
-        kind: 'delta',
-        at: '2026-01-01T00:00:00Z',
-        payload: 'wrong',
-      },
-      state,
-      res,
-      config,
-    );
-    expect(state.invalid).toBe(true);
-    expect(res.write).not.toHaveBeenCalled();
-  });
-
-  it('reports failed and cancelled runs as terminal errors, not completions', () => {
-    for (const kind of ['failed', 'cancelled']) {
-      const res = { write: jest.fn() };
-      const state = { seq: -1, terminal: false };
-      handleGatewayEvent(
-        {
-          seq: 0,
-          runId: `run-${kind}`,
-          kind,
-          at: '2026-01-01T00:00:00Z',
-          payload: {},
-        },
-        state,
-        res,
+  it('keeps inference unavailable without a server-derived scope', () => {
+    expect(
+      buildRun({
+        actor: { identityId: 'identity-1', tenantId: 'tenant-1' },
         config,
-      );
-      expect(state.terminal).toBe(true);
-      expect(res.write).toHaveBeenCalledWith(
-        expect.stringContaining(`INFERENCE_${kind.toUpperCase()}`),
-      );
-    }
+        request: { text: 'hello', maxOutputTokens: 512 },
+        language: 'en',
+      }),
+    ).toBeUndefined();
+  });
+
+  it('maps exact citations and rejects actions or mismatched run identities', () => {
+    const base = {
+      schemaVersion: '1.0.0',
+      runId: 'run-1',
+      status: 'completed',
+      model: {
+        manifestId: 'obarito-primary',
+        digest: `sha256:${'a'.repeat(64)}`,
+        version: '1',
+        kind: 'generation',
+        evaluationStatus: 'evaluated',
+      },
+      proposal: {
+        kind: 'text',
+        content: 'Answer',
+        citations: [{ sourceId: 'source-1', revisionId: 'revision-1' }],
+        actions: [],
+      },
+    };
+    expect(validResult(base, 'run-1', config)).toEqual({
+      schemaVersion: 1,
+      kind: 'text',
+      id: 'run-1',
+      content: 'Answer',
+      citations: [{ sourceId: 'source-1', revisionId: 'revision-1' }],
+      actions: [],
+      status: 'completed',
+    });
+    expect(
+      validResult({ ...base, proposal: { ...base.proposal, actions: [{}] } }, 'run-1', config),
+    ).toBeUndefined();
+    expect(validResult(base, 'run-2', config)).toBeUndefined();
+  });
+
+  it('accepts monotonic lifecycle events and exposes the completed proposal once', async () => {
+    const completed = {
+      schemaVersion: '1.0.0',
+      runId: 'run-1',
+      status: 'completed',
+    };
+    const frames = [
+      {
+        schemaVersion: '1.0.0',
+        seq: 0,
+        eventId: 'event-0',
+        runId: 'run-1',
+        kind: 'started',
+        at: '2026-01-01T00:00:00Z',
+        payload: {},
+      },
+      {
+        schemaVersion: '1.0.0',
+        seq: 1,
+        eventId: 'event-1',
+        runId: 'run-1',
+        kind: 'completed',
+        at: '2026-01-01T00:00:01Z',
+        payload: completed,
+      },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const response = {
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(frames));
+          controller.close();
+        },
+      }),
+    };
+    const result = await readEvents(response, 'run-1', { seq: -1 }, 1_000_000);
+    expect(result.state).toEqual({ seq: 1, eventId: 'event-1' });
+    expect(result.terminal.payload).toEqual(completed);
   });
 });

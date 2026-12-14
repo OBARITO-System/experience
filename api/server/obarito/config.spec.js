@@ -9,15 +9,10 @@ const env = {
   OBARITO_EXPERIENCE_ENABLED: 'true',
   OBARITO_GATEWAY_ORIGIN: 'https://gateway.obarito.test',
   OBARITO_PLATFORM_ORIGIN: 'https://platform.obarito.test',
+  OBARITO_KNOWLEDGE_ORIGIN: 'https://knowledge.obarito.test',
   OBARITO_MODEL_ID: 'obarito-primary',
-  OPENID_ISSUER: 'https://identity.obarito.test',
-  OPENID_AUDIENCE: 'obarito-experience',
-  OPENID_CLIENT_ID: 'experience-client',
-  OPENID_CLIENT_SECRET: 'secret',
-  OPENID_SESSION_SECRET: 'session-secret',
-  OPENID_REUSE_TOKENS: 'true',
-  TRUST_TENANT_HEADER: 'true',
-  ALLOW_SOCIAL_LOGIN: 'true',
+  OBARITO_MODEL_DIGEST: `sha256:${'a'.repeat(64)}`,
+  TRUST_TENANT_HEADER: 'false',
   ALLOW_EMAIL_LOGIN: 'false',
   ALLOW_REGISTRATION: 'false',
 };
@@ -34,8 +29,8 @@ describe('OBARITO config', () => {
     expect(() => getExperienceConfig({ ...env, ALLOW_REGISTRATION: 'true' })).toThrow(
       'ALLOW_REGISTRATION must be false',
     );
-    expect(() => getExperienceConfig({ ...env, TRUST_TENANT_HEADER: 'false' })).toThrow(
-      'TRUST_TENANT_HEADER must be true',
+    expect(() => getExperienceConfig({ ...env, TRUST_TENANT_HEADER: 'true' })).toThrow(
+      'TRUST_TENANT_HEADER must be false',
     );
   });
 
@@ -47,6 +42,8 @@ describe('OBARITO config', () => {
     );
     expect(JSON.stringify(config.public)).not.toMatch(/gateway|secret|model/i);
     expect(config.public.links.privacy).toBe('https://platform.obarito.test/privacy');
+    expect(config.platform.meUrl).toBe('https://platform.obarito.test/v1/me');
+    expect(config.knowledge.origin).toBe('https://knowledge.obarito.test');
   });
 
   it('forces a single non-privileged interface', () => {
@@ -76,7 +73,7 @@ describe('OBARITO config', () => {
       appTitle: 'OBARITO',
       emailLoginEnabled: false,
       registrationEnabled: false,
-      passkeyLoginEnabled: false,
+      passkeyLoginEnabled: true,
       twoFactorAuthenticationRequired: false,
     });
     expect(

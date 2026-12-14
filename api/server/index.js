@@ -167,6 +167,9 @@ const agentEventMethods = require('~/models');
 const { getExperienceConfig, validateAppConfig } = require('./obarito/config');
 const { denyAlternateSurfaces, denyDirectOAuth } = require('./obarito/surface');
 const { createInferenceRouter } = require('./obarito/inference');
+const { createPlatformRouter } = require('./obarito/platform');
+const { createSessionMiddleware } = require('./obarito/session');
+const { createKnowledgeRouter } = require('./obarito/knowledge');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
 configureFileConfigRegexEngine();
@@ -589,9 +592,11 @@ const startServer = async () => {
   app.use('/oauth', preAuthTenantMiddleware, routes.oauth);
   /* API Endpoints */
   if (experience) {
+    app.use('/api', createSessionMiddleware({ config: experience }));
+    app.use('/api', createPlatformRouter({ config: experience }));
     app.use('/api', denyAlternateSurfaces);
-    app.use('/api', preAuthTenantMiddleware);
     app.use('/api/obarito', createInferenceRouter({ config: experience }));
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config: experience }));
   }
   app.use('/api', attachAuditPolicy);
   app.use('/api/auth', preAuthTenantMiddleware, routes.auth);

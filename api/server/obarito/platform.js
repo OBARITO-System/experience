@@ -1,0 +1,259 @@
+const express = require('express');
+const cookies = require('cookie');
+const { requireJwtAuth } = require('~/server/middleware');
+const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
+const { COOKIE } = require('./session');
+
+const JSON_TYPE = 'application/json';
+
+const safeCookie = (req) => {
+  const value = req.headers.cookie ? cookies.parse(req.headers.cookie)[COOKIE] : undefined;
+  return typeof value === 'string' && value ? `${COOKIE}=${value}` : undefined;
+};
+
+const copyCookie = (upstream, res) => {
+  const values =
+    typeof upstream.headers?.getSetCookie === 'function'
+      ? upstream.headers.getSetCookie()
+      : [upstream.headers?.get?.('set-cookie')].filter(Boolean);
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const [pair, ...attributes] = value.split(';');
+    const [name] = pair.split('=');
+    if (name.trim() !== COOKIE) continue;
+    const safe = [pair, ...attributes.filter((attribute) => !/^\s*domain=/i.test(attribute))].join(
+      ';',
+    );
+    res.append('Set-Cookie', safe);
+  }
+};
+
+const problem = (res, status, code) => res.status(status).json({ code });
+
+const proxyHeaders = (req, cookie) => {
+  const headers = { accept: JSON_TYPE, cookie };
+  if (req.headers['idempotency-key']) headers['idempotency-key'] = req.headers['idempotency-key'];
+  if (req.headers['if-match']) headers['if-match'] = req.headers['if-match'];
+  if (req.method !== 'GET') headers['content-type'] = JSON_TYPE;
+  return headers;
+};
+
+const proxyResult = async (res, upstream) => {
+  if (upstream.status === 204) return res.status(204).end();
+  let body;
+  try {
+    body = await upstream.json();
+  } catch {
+    return problem(res, upstream.ok ? 502 : 503, 'INVALID_PLATFORM_RESPONSE');
+  }
+  if (!upstream.ok) {
+    const code =
+      typeof body?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(body.code)
+        ? body.code
+        : 'PLATFORM_REQUEST_REJECTED';
+    return res.status(upstream.status).json({ code });
+  }
+  if (
+    body &&
+    typeof body.downloadUrl === 'string' &&
+    /^\/v1\/workspace\/outputs\/[A-Za-z0-9._:-]{1,128}$/.test(body.downloadUrl)
+  ) {
+    body.downloadUrl = `/api${body.downloadUrl.replace('/v1', '/platform')}`;
+  }
+  const etag = upstream.headers?.get?.('etag');
+  if (etag) res.setHeader('etag', etag);
+  return res.status(upstream.status).json(body);
+};
+
+const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
+  if (!config) throw new Error('OBARITO Platform adapter requires config');
+  const router = express.Router();
+
+  router.post('/auth/passkeys/login/options', requireSameOrigin, async (_req, res) => {
+    let upstream;
+    try {
+      upstream = await fetcher(config.platform.passkeyOptionsUrl, {
+        method: 'POST',
+        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+        body: '{}',
+        redirect: 'error',
+      });
+    } catch {
+      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+    }
+    if (!upstream.ok) {
+      return problem(res, upstream.status === 429 ? 429 : 503, 'PLATFORM_AUTH_UNAVAILABLE');
+    }
+    let body;
+    try {
+      body = await upstream.json();
+    } catch {
+      return problem(res, 502, 'PLATFORM_AUTH_INVALID');
+    }
+    if (!body || !body.challengeId || !body.options) {
+      return problem(res, 502, 'PLATFORM_AUTH_INVALID');
+    }
+    copyCookie(upstream, res);
+    return res.status(200).json({ options: body.options, sessionId: body.challengeId });
+  });
+
+  router.post('/auth/passkeys/login/verify', requireSameOrigin, async (req, res) => {
+    const challengeId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
+    const response = req.body?.credential;
+    if (!challengeId || !response) {
+      return problem(res, 400, 'INVALID_PLATFORM_AUTH_REQUEST');
+    }
+
+    let upstream;
+    try {
+      upstream = await fetcher(config.platform.passkeyVerifyUrl, {
+        method: 'POST',
+        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+        body: JSON.stringify({
+          challengeId,
+          response,
+          device: { name: 'OBARITO Web', platform: 'web' },
+        }),
+        redirect: 'error',
+      });
+    } catch {
+      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+    }
+    if (!upstream.ok) {
+      return problem(res, upstream.status === 401 ? 401 : 503, 'PLATFORM_AUTH_REJECTED');
+    }
+    copyCookie(upstream, res);
+    return res.status(200).json({});
+  });
+
+  router.post('/auth/logout', requireSameOrigin, async (req, res) => {
+    const cookie = safeCookie(req);
+    if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+    let upstream;
+    try {
+      upstream = await fetcher(config.platform.sessionsUrl, {
+        method: 'DELETE',
+        headers: { accept: JSON_TYPE, cookie },
+        redirect: 'error',
+      });
+    } catch {
+      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+    }
+    if (!upstream.ok) {
+      return problem(res, 502, 'PLATFORM_LOGOUT_REJECTED');
+    }
+    res.clearCookie(COOKIE, { path: '/' });
+    return res.status(204).end();
+  });
+
+  router.post('/auth/refresh', requireJwtAuth, async (req, res) => {
+    const user = req.user;
+    return res.status(200).json({
+      token: 'platform-session',
+      user: {
+        id: user.id,
+        name: user.name,
+        username: user.username,
+        email: '',
+        provider: 'platform',
+        role: user.role,
+      },
+    });
+  });
+
+  const proxy = (method, route, upstreamPath = route.replace('/platform', '')) => {
+    const guards = method === 'get' ? [requireJwtAuth] : [requireJwtAuth, requireSameOrigin];
+    router[method](route, ...guards, async (req, res) => {
+      const cookie = safeCookie(req);
+      if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+      const destination = new URL(
+        `/v1${upstreamPath.replace(/:([a-zA-Z]+)/g, (_match, key) =>
+          encodeURIComponent(req.params[key]),
+        )}`,
+        config.platform.origin,
+      );
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), config.platform.timeoutMs);
+      let upstream;
+      try {
+        upstream = await fetcher(destination.href, {
+          method: method.toUpperCase(),
+          headers: proxyHeaders(req, cookie),
+          ...(method !== 'get' ? { body: JSON.stringify(req.body ?? {}) } : {}),
+          redirect: 'error',
+          signal: controller.signal,
+        });
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      } finally {
+        clearTimeout(timeout);
+      }
+      return proxyResult(res, upstream);
+    });
+  };
+
+  proxy('get', '/platform/me', '/me');
+  proxy('get', '/platform/preferences', '/preferences');
+  proxy('patch', '/platform/preferences', '/preferences');
+  proxy('get', '/platform/sessions', '/sessions');
+  proxy('delete', '/platform/sessions', '/sessions');
+  proxy('get', '/platform/assets', '/assets');
+  proxy('post', '/platform/assets', '/assets');
+  proxy('post', '/platform/assets/:id/complete', '/assets/:id/complete');
+  proxy('get', '/platform/workspace/projects', '/workspace/projects');
+  proxy('post', '/platform/workspace/projects', '/workspace/projects');
+  proxy('get', '/platform/workspace/memory', '/workspace/memory');
+  proxy('post', '/platform/workspace/memory', '/workspace/memory');
+  proxy('delete', '/platform/workspace/memory', '/workspace/memory');
+  proxy('post', '/platform/workspace/outputs', '/workspace/outputs');
+  router.get('/platform/workspace/outputs/:id', requireJwtAuth, async (req, res) => {
+    const outputId = req.params.id;
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(outputId)) {
+      return problem(res, 400, 'INVALID_WORKSPACE_OUTPUT');
+    }
+    const cookie = safeCookie(req);
+    if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+    let upstream;
+    try {
+      upstream = await fetcher(
+        new URL(`/v1/workspace/outputs/${encodeURIComponent(outputId)}`, config.platform.origin)
+          .href,
+        {
+          headers: { accept: '*/*', cookie },
+          redirect: 'error',
+          signal: AbortSignal.timeout(config.platform.timeoutMs),
+        },
+      );
+    } catch {
+      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+    }
+    if (!upstream.ok) {
+      return problem(res, upstream.status === 404 ? 404 : 502, 'WORKSPACE_OUTPUT_UNAVAILABLE');
+    }
+    const bytes = new Uint8Array(await upstream.arrayBuffer());
+    if (bytes.byteLength > 2_000_000) {
+      return problem(res, 502, 'INVALID_WORKSPACE_OUTPUT');
+    }
+    res.setHeader(
+      'content-type',
+      upstream.headers?.get?.('content-type') || 'application/octet-stream',
+    );
+    const disposition = upstream.headers?.get?.('content-disposition');
+    if (disposition && /^attachment;/i.test(disposition)) {
+      res.setHeader('content-disposition', disposition);
+    }
+    return res.status(200).send(Buffer.from(bytes));
+  });
+  proxy('get', '/platform/capabilities', '/capabilities');
+  proxy('post', '/platform/search', '/search');
+  proxy('post', '/platform/tasks', '/tasks');
+  proxy('get', '/platform/tasks/:id', '/tasks/:id');
+  proxy('post', '/platform/tasks/:id/approvals', '/tasks/:id/approvals');
+  proxy('post', '/platform/tasks/:id/cancel', '/tasks/:id/cancel');
+
+  return router;
+};
+
+module.exports = {
+  createPlatformRouter,
+};

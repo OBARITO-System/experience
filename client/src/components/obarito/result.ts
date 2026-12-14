@@ -28,7 +28,7 @@ export type ObaritoResult = {
   kind: ResultKind;
   id: string;
   content: unknown;
-  citations?: unknown[];
+  citations?: Array<{ sourceId: string; revisionId: string }>;
   actions?: ResultAction[];
   status: string;
 };
@@ -99,7 +99,11 @@ const validate = (value: unknown): ObaritoResult | null => {
     !RESULT_STATUSES.includes(value.status as (typeof RESULT_STATUSES)[number]) ||
     !validContent(value.kind as ResultKind, value.content) ||
     (value.citations != null &&
-      (!Array.isArray(value.citations) || value.citations.length > 100)) ||
+      (!Array.isArray(value.citations) ||
+        value.citations.length > 100 ||
+        !value.citations.every(
+          (citation) => object(citation) && text(citation.sourceId) && text(citation.revisionId),
+        ))) ||
     (value.actions != null &&
       (!Array.isArray(value.actions) ||
         value.actions.length > 20 ||

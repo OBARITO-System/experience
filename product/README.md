@@ -10,31 +10,32 @@ Copy `product/librechat.yaml` into the deployment as `librechat.yaml` and config
 OBARITO_EXPERIENCE_ENABLED=true
 OBARITO_GATEWAY_ORIGIN=https://gateway.example
 OBARITO_PLATFORM_ORIGIN=https://platform.example
-OBARITO_MODEL_ID=obarito-primary
+OBARITO_KNOWLEDGE_ORIGIN=https://knowledge.example
+OBARITO_MODEL_ID=qwen3-4b-instruct-2507-q4km-b12977-v1
+OBARITO_MODEL_DIGEST=sha256:a8875f43993f8afd91181c42e8a411e29f2828dd6a415e6d7ec9ccb324425110
 OBARITO_VOICE_ENABLED=false
 OBARITO_MAX_CONTEXT_CHARS=40000
+OBARITO_MAX_INPUT_TOKENS=16000
 OBARITO_MAX_OUTPUT_TOKENS=4096
+OBARITO_MAX_COST_MINOR_UNITS=0
 OBARITO_INFERENCE_TIMEOUT_MS=300000
 OBARITO_MAX_STREAM_BYTES=2097152
+OBARITO_PLATFORM_TIMEOUT_MS=5000
+OBARITO_KNOWLEDGE_TIMEOUT_MS=5000
 
 DOMAIN_SERVER=https://experience.example
-OPENID_ISSUER=https://identity.example
-OPENID_CLIENT_ID=obarito-experience
-OPENID_AUDIENCE=obarito-experience
-OPENID_CLIENT_SECRET=<secret-or-enable-PKCE>
-OPENID_SESSION_SECRET=<secret>
-OPENID_REUSE_TOKENS=true
-OPENID_USE_PKCE=false
-ALLOW_SOCIAL_LOGIN=true
+ALLOW_SOCIAL_LOGIN=false
 ALLOW_EMAIL_LOGIN=false
 ALLOW_REGISTRATION=false
-TRUST_TENANT_HEADER=true
+TRUST_TENANT_HEADER=false
 ```
 
-`OPENID_CLIENT_SECRET` is server-only. If PKCE is used, set `OPENID_USE_PKCE=true`.
-The gateway origin, manifest, model identifier, token, and delegated context are never included in
-the browser startup payload. Platform origins and labels are published because they are public
-navigation targets.
+Experience consumes the `obarito_session` cookie through the Platform `/v1/me` boundary. It never
+accepts a client identity header or a bearer JWT. The internal custom-endpoint request carries the
+same validated session through the existing request-time credential placeholder; it is revalidated
+against Platform on entry. The gateway origin, model identifier, token, and session context are
+never included in the browser startup payload. Platform origins and labels are published because
+they are public navigation targets.
 
 ## Boundaries
 
@@ -46,19 +47,25 @@ navigation targets.
   revocation, preferences, and public support pages.
 - AI traffic is accepted only through the one custom endpoint in `product/librechat.yaml`.
 
-`api/server/obarito` translates the bridge's OpenAI-compatible call to `POST /v1/inference/runs`.
-The gateway response is SSE with a monotonic `seq`, `runId`, `kind`, `at`, and `payload`. The bridge
-rejects replayed sequences, propagates only inert text or a typed `Result` marker, and never claims
-completion without a terminal gateway event.
+`api/server/obarito` translates LibreChat's internal OpenAI-compatible call to the implemented
+`POST /v1/inference/runs` JSON contract and its optional lifecycle SSE, event replay and run recovery
+routes. Intelligence HEAD `639ae505c99ebd3482a897cc689eb67c4b761672` passed real artifact-backed JSON,
+SSE and recovery verification with the pinned Qwen manifest. Experience still fails closed before
+calling it when Platform does not provide a server-side `inference:answer` authorization projection;
+the current Platform HEAD deliberately does not expose one. A completed proposal is rendered as an
+inert typed `Result` with exact source and revision citations. Knowledge's implemented read/review
+routes are exposed through `/api/obarito/knowledge`; the current production auth boundary returns 503
+without substituting data.
 
 ## Patch queue
 
-1. **Checkpoint 1 (this overlay):** UI/endpoint isolation, canonical OpenID identity, typed results,
-   hidden local/model/admin/tool surfaces, focused security/a11y tests.
-2. Voice, Knowledge, Search, and Sites contract adapters.
-3. Platform event consumers for identity revocation and account deletion, with scoped session and
-   history invalidation.
-4. Full A02/A05, localization snapshots, stream recovery, real browser a11y, and Lighthouse.
+1. **Checkpoint 1:** UI/endpoint isolation, typed results, disabled incompatible model/admin/tool
+   surfaces, focused security/a11y tests.
+2. **Checkpoint 2 (this overlay):** Platform passkey/cookie session, revocation checks, workspace
+   outputs/assets/tasks, canonical Knowledge read/review/publication, and explicit Intelligence
+   unavailable state.
+3. Voice, Search, Sites, and delegated event delivery after those consumer interfaces are real.
+4. Full A02/A05, localization snapshots, real browser a11y, and Lighthouse with deployed services.
 
 ## Verification
 
@@ -69,5 +76,9 @@ npm run verify:experience
 ```
 
 The command validates this YAML against the product boundary, then runs the focused API and client
-security tests. Real partner credentials, Platform revocation events, and the external provider are
-not simulated; those remain deployment acceptance gates.
+security tests. Platform revocation is rechecked on every Experience API request through `/v1/me`.
+Intelligence currently remains unprovisioned and renders an explicit unavailable state. Knowledge
+production authentication is not wired, so the adapter preserves 503 without substituting data.
+Real partner credentials and Platform event delivery are not simulated. The real Intelligence
+artifact is independently verified, but a full browser journey remains blocked until Platform ships
+the delegated cookie-to-`inference:answer` projection.

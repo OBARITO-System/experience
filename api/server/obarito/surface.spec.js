@@ -9,7 +9,8 @@ describe('OBARITO surface policy', () => {
     '/mcp/servers',
     '/auth/login',
     '/auth/register',
-    '/auth/passkey/login/options',
+    '/auth/passkey/register/options',
+    '/auth/passkey/credential-1',
     '/user/delete',
     '/user/preferences',
     '/user/email/change',
@@ -18,10 +19,19 @@ describe('OBARITO surface policy', () => {
     expect(blocked(path)).toBe(true);
   });
 
-  it.each(['/config', '/convos', '/messages', '/files', '/ask', '/search', '/obarito/v1'])(
-    'keeps the core chat path: %s',
-    (path) => expect(blocked(path)).toBe(false),
-  );
+  it.each([
+    '/config',
+    '/convos',
+    '/messages',
+    '/files',
+    '/ask',
+    '/search',
+    '/obarito/v1',
+    '/auth/passkey/login/options',
+    '/auth/passkey/login/verify',
+    '/auth/logout',
+    '/auth/refresh',
+  ])('keeps the core chat path: %s', (path) => expect(blocked(path)).toBe(false));
   it('keeps the authenticated profile read but blocks account mutations', () => {
     expect(blocked('/user', 'GET')).toBe(false);
     expect(blocked('/user', 'PATCH')).toBe(true);

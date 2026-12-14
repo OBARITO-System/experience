@@ -1,11 +1,14 @@
+const crypto = require('crypto');
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 
 const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
-const EVENT_KINDS = new Set(['delta', 'progress', 'result', 'completed', 'failed', 'cancelled']);
+const RESULT_VERSION = 1;
+const EVENT_KINDS = new Set(['started', 'completed', 'failed', 'cancelled']);
 
-const safeError = (res, status, code) => res.status(status).json({ code });
+const safeError = (res, status, code) =>
+  res.status(status).json({ error: { code, type: 'about:blank' } });
 
 const locale = (value) => {
   const text = Array.isArray(value) ? value[0] : value;
@@ -40,23 +43,191 @@ const readRequest = (body, config) => {
     Number.isSafeInteger(requested) && requested > 0
       ? Math.min(requested, config.gateway.maxOutputTokens)
       : config.gateway.maxOutputTokens;
-  return { messages, maxOutputTokens };
+  const text = [...messages].reverse().find((message) => message.role === 'user')?.content;
+  if (!text) throw new Error('invalid request');
+  return { text, maxOutputTokens, stream: body.stream === true };
 };
 
-const decodeLines = (buffer, dispatch) => {
-  const lines = buffer.split(/\r?\n/);
-  const rest = lines.pop() ?? '';
-  let data = '';
-  for (const line of lines) {
-    if (line === '') {
-      if (data) dispatch(data);
-      data = '';
-    } else if (line.startsWith('data:')) {
-      data += line.slice(5).trimStart();
+const buildRun = ({ actor, config, request, language }) => {
+  const scopes = actor?.scopes;
+  if (!Array.isArray(scopes) || !scopes.includes('inference:answer')) {
+    return;
+  }
+  return {
+    schemaVersion: '1.0.0',
+    runId: crypto.randomUUID(),
+    role: 'generation',
+    purpose: 'answer',
+    actor: {
+      subjectId: actor.identityId,
+      tenantId: actor.tenantId,
+      scopes,
+    },
+    locale: locale(language),
+    input: {
+      text: request.text,
+      evidence: [],
+    },
+    requiresEvidence: false,
+    budget: {
+      maxInputTokens: config.gateway.maxInputTokens,
+      maxOutputTokens: request.maxOutputTokens,
+      maxCostMinorUnits: config.gateway.maxCostMinorUnits,
+      outputTokenEstimate: request.maxOutputTokens,
+    },
+  };
+};
+
+const validResult = (body, runId, config) => {
+  if (
+    !body ||
+    body.schemaVersion !== '1.0.0' ||
+    body.runId !== runId ||
+    body.status !== 'completed' ||
+    !body.model ||
+    typeof body.model.manifestId !== 'string' ||
+    body.model.manifestId.length === 0 ||
+    typeof body.model.digest !== 'string' ||
+    typeof body.model.version !== 'string' ||
+    typeof body.model.kind !== 'string' ||
+    typeof body.model.evaluationStatus !== 'string' ||
+    body.model.manifestId !== config.gateway.modelId ||
+    body.model.digest !== config.gateway.modelDigest ||
+    body.model.manifestId !== body.model.manifestId.trim() ||
+    body.proposal?.kind !== 'text' ||
+    typeof body.proposal?.content !== 'string' ||
+    !Array.isArray(body.proposal?.citations) ||
+    !Array.isArray(body.proposal?.actions) ||
+    body.proposal.actions.length !== 0 ||
+    !body.proposal.citations.every(
+      (citation) =>
+        citation &&
+        typeof citation.sourceId === 'string' &&
+        typeof citation.revisionId === 'string',
+    )
+  ) {
+    return;
+  }
+  return {
+    schemaVersion: RESULT_VERSION,
+    kind: 'text',
+    id: body.runId,
+    content: body.proposal.content,
+    citations: body.proposal.citations,
+    actions: [],
+    status: 'completed',
+  };
+};
+
+const readEvents = async (
+  response,
+  expectedRunId,
+  state = { seq: -1, eventId: undefined },
+  maxBytes = 2 * 1024 * 1024,
+) => {
+  if (!response.body) throw new Error('missing stream');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let terminal;
+  let invalid = false;
+  let bytes = 0;
+  const apply = (line) => {
+    const envelope = JSON.parse(line.slice('data:'.length).trim());
+    if (
+      envelope?.runId !== expectedRunId ||
+      !Number.isSafeInteger(envelope.seq) ||
+      envelope.seq <= state.seq ||
+      typeof envelope.eventId !== 'string' ||
+      envelope.schemaVersion !== '1.0.0' ||
+      !EVENT_KINDS.has(envelope.kind) ||
+      Number.isNaN(Date.parse(envelope.at))
+    ) {
+      invalid = true;
+      return;
+    }
+    state.seq = envelope.seq;
+    state.eventId = envelope.eventId;
+    if (
+      envelope.kind === 'completed' ||
+      envelope.kind === 'failed' ||
+      envelope.kind === 'cancelled'
+    ) {
+      terminal = envelope;
+    }
+  };
+  while (!terminal && !invalid) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value?.byteLength ?? 0;
+    if (bytes > maxBytes) {
+      invalid = true;
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split(/\r?\n\r?\n/);
+    buffer = frames.pop() ?? '';
+    for (const frame of frames) {
+      const line = frame.split(/\r?\n/).find((entry) => entry.startsWith('data:'));
+      if (!line) continue;
+      apply(line);
+      if (terminal || invalid) break;
     }
   }
-  return rest;
+  if (invalid) throw new Error('invalid event stream');
+  return { state, terminal };
 };
+
+const recoverRun = async ({ config, fetcher, runId, state }) => {
+  const events = await fetcher(
+    new URL(`/v1/runs/${encodeURIComponent(runId)}/events`, config.gateway.origin).href,
+    {
+      headers: {
+        accept: SSE_TYPE,
+        ...(state.eventId ? { 'last-event-id': state.eventId } : {}),
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.gateway.timeoutMs),
+    },
+  );
+  if (events.ok && events.headers.get('content-type')?.includes('text/event-stream')) {
+    const replay = await readEvents(events, runId, state, config.gateway.maxStreamBytes);
+    if (replay.terminal) return replay.terminal;
+  }
+  const current = await fetcher(
+    new URL(`/v1/runs/${encodeURIComponent(runId)}`, config.gateway.origin).href,
+    {
+      headers: { accept: JSON_TYPE },
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.gateway.timeoutMs),
+    },
+  );
+  if (!current.ok) throw new Error('run recovery failed');
+  const body = await current.json();
+  return { runId, kind: body?.status, payload: body };
+};
+
+const marker = (result) =>
+  `\n\n<!--OBARITO_RESULT:${Buffer.from(JSON.stringify(result), 'utf8').toString('base64url')}-->`;
+
+const completion = (body, result) => ({
+  id: `obarito-${body.runId}`,
+  object: 'chat.completion',
+  created: Math.floor(Date.now() / 1000),
+  model: body.model.manifestId,
+  choices: [
+    {
+      index: 0,
+      message: { role: 'assistant', content: marker(result) },
+      finish_reason: 'stop',
+    },
+  ],
+  usage: {
+    prompt_tokens: body.usage?.inputTokens ?? 0,
+    completion_tokens: body.usage?.outputTokens ?? 0,
+    total_tokens: (body.usage?.inputTokens ?? 0) + (body.usage?.outputTokens ?? 0),
+  },
+});
 
 const chunk = (id, content, finish = null) =>
   `data: ${JSON.stringify({
@@ -73,68 +244,27 @@ const chunk = (id, content, finish = null) =>
     ],
   })}\n\n`;
 
-const resultMarker = (result) => {
-  const json = JSON.stringify(result);
-  return `\n\n<!--OBARITO_RESULT:${Buffer.from(json, 'utf8').toString('base64url')}-->\n`;
-};
-
-const textPayload = (payload) => {
-  if (typeof payload === 'string') return payload;
-  if (payload && typeof payload === 'object') {
-    if (typeof payload.delta === 'string') return payload.delta;
-    if (typeof payload.text === 'string') return payload.text;
-  }
-  return undefined;
-};
-
-const handleGatewayEvent = (event, state, res, config) => {
-  if (
-    !event ||
-    typeof event !== 'object' ||
-    !Number.isSafeInteger(event.seq) ||
-    event.seq < 0 ||
-    typeof event.runId !== 'string' ||
-    event.runId.length === 0 ||
-    typeof event.at !== 'string' ||
-    Number.isNaN(Date.parse(event.at)) ||
-    !EVENT_KINDS.has(event.kind)
-  ) {
-    state.invalid = true;
-    return;
-  }
-  if (event.seq <= state.seq) return;
-  if (state.runId && state.runId !== event.runId) {
-    state.invalid = true;
-    return;
-  }
-  state.seq = event.seq;
-  state.runId = event.runId;
-
-  if (event.kind === 'result' && event.payload && typeof event.payload === 'object') {
-    res.write(chunk(config.gateway.modelId, resultMarker(event.payload)));
-    return;
-  }
-  const text = textPayload(event.payload);
-  if (text) {
-    res.write(chunk(config.gateway.modelId, text));
-  }
-  if (event.kind === 'completed') {
-    state.terminal = true;
-    res.write(chunk(config.gateway.modelId, undefined, 'stop'));
-  } else if (event.kind === 'cancelled') {
-    state.terminal = true;
-    res.write(`data: ${JSON.stringify({ error: { code: 'INFERENCE_CANCELLED' } })}\n\n`);
-  } else if (event.kind === 'failed') {
-    state.terminal = true;
-    res.write(`data: ${JSON.stringify({ error: { code: 'INFERENCE_FAILED' } })}\n\n`);
-  }
-};
-
 const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
-  if (!config) {
-    throw new Error('OBARITO inference adapter requires config');
-  }
+  if (!config) throw new Error('OBARITO inference adapter requires config');
   const router = express.Router();
+
+  router.get('/v1/status', requireJwtAuth, async (_req, res) => {
+    let upstream;
+    try {
+      upstream = await fetcher(new URL('/health/ready', config.gateway.origin).href, {
+        headers: { accept: JSON_TYPE },
+        redirect: 'error',
+        signal: AbortSignal.timeout(config.gateway.timeoutMs),
+      });
+    } catch {
+      return res.status(503).json({ ready: false, code: 'INFERENCE_UNAVAILABLE' });
+    }
+    return res.status(upstream.ok ? 200 : 503).json({
+      ready: upstream.ok,
+      ...(upstream.ok ? {} : { code: 'INFERENCE_UNAVAILABLE' }),
+    });
+  });
+
   router.post('/v1/chat/completions', requireJwtAuth, async (req, res) => {
     let request;
     try {
@@ -142,91 +272,122 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     } catch {
       return safeError(res, 400, 'INVALID_INFERENCE_REQUEST');
     }
+    const run = buildRun({
+      actor: req.obaritoActor,
+      config,
+      request,
+      language: req.get('accept-language'),
+    });
+    if (!run) return safeError(res, 503, 'INFERENCE_SCOPE_UNAVAILABLE');
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), config.gateway.timeoutMs);
     req.on('close', () => {
-      if (!res.writableEnded) controller.abort();
+      if (res.writableEnded) return;
+      controller.abort();
+      void fetcher(
+        new URL(`/v1/runs/${encodeURIComponent(run.runId)}/stop`, config.gateway.origin).href,
+        {
+          method: 'POST',
+          headers: { accept: JSON_TYPE },
+          redirect: 'error',
+          signal: AbortSignal.timeout(config.gateway.timeoutMs),
+        },
+      ).catch(() => undefined);
     });
-
     let upstream;
     try {
       upstream = await fetcher(config.gateway.runUrl, {
         method: 'POST',
         headers: {
-          accept: SSE_TYPE,
+          accept: request.stream ? SSE_TYPE : JSON_TYPE,
           'content-type': JSON_TYPE,
-          authorization: req.get('authorization'),
         },
-        body: JSON.stringify({
-          modelId: config.gateway.modelId,
-          input: {
-            actor: req.obaritoIdentity,
-            budget: { maxOutputTokens: request.maxOutputTokens },
-            locale: locale(req.get('accept-language')),
-            sourceRefs: [],
-            context: request.messages,
-          },
-        }),
-        signal: controller.signal,
+        body: JSON.stringify(run),
         redirect: 'error',
+        signal: controller.signal,
       });
     } catch (error) {
-      clearTimeout(timeout);
-      if (error?.name === 'AbortError') return;
+      if (error?.name === 'AbortError') return safeError(res, 504, 'INFERENCE_TIMEOUT');
       return safeError(res, 503, 'INFERENCE_UNAVAILABLE');
+    } finally {
+      clearTimeout(timeout);
     }
 
-    if (!upstream.ok || !upstream.body) {
-      clearTimeout(timeout);
-      return safeError(res, 502, 'INFERENCE_REJECTED');
+    if (!upstream.ok) {
+      let status = 502;
+      if (upstream.status === 503) status = 503;
+      else if (upstream.status === 429) status = 429;
+      return safeError(
+        res,
+        status,
+        upstream.status === 503 ? 'INFERENCE_UNAVAILABLE' : 'INFERENCE_REJECTED',
+      );
     }
+
+    let body;
+    const state = { seq: -1, eventId: undefined };
+    if (request.stream) {
+      let terminal;
+      try {
+        ({ terminal } = await readEvents(
+          upstream,
+          run.runId,
+          state,
+          config.gateway.maxStreamBytes,
+        ));
+        if (!terminal) {
+          terminal = await recoverRun({ config, fetcher, runId: run.runId, state });
+        }
+      } catch {
+        try {
+          terminal = await recoverRun({ config, fetcher, runId: run.runId, state });
+        } catch {
+          return safeError(res, 502, 'INFERENCE_RECOVERY_FAILED');
+        }
+      }
+      if (terminal.kind !== 'completed') {
+        if (terminal.kind === 'cancelled') {
+          return safeError(res, 499, 'INFERENCE_CANCELLED');
+        }
+        return safeError(res, 502, 'INFERENCE_FAILED');
+      }
+      body = terminal.payload;
+    } else {
+      try {
+        const source = await upstream.text();
+        if (new TextEncoder().encode(source).byteLength > config.gateway.maxStreamBytes) {
+          return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
+        }
+        body = JSON.parse(source);
+      } catch {
+        return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
+      }
+    }
+    const result = validResult(body, run.runId, config);
+    if (!result) return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
+
+    const output = completion(body, result);
+    if (!request.stream) return res.status(200).json(output);
 
     res.status(200);
     res.setHeader('content-type', SSE_TYPE);
     res.setHeader('cache-control', 'no-store');
     res.setHeader('x-content-type-options', 'nosniff');
     res.flushHeaders();
-    const state = { seq: -1, runId: undefined, terminal: false };
-    const reader = upstream.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let streamBytes = 0;
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        streamBytes += value?.byteLength ?? 0;
-        if (streamBytes > config.gateway.maxStreamBytes) {
-          state.invalid = true;
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        buffer = decodeLines(buffer, (data) => {
-          try {
-            handleGatewayEvent(JSON.parse(data), state, res, config);
-          } catch {
-            state.invalid = true;
-          }
-        });
-        if (state.invalid || state.terminal) break;
-      }
-    } catch (error) {
-      if (error?.name !== 'AbortError') state.invalid = true;
-    }
-    if (state.invalid) {
-      res.write(`data: ${JSON.stringify({ error: 'INVALID_GATEWAY_STREAM' })}\n\n`);
-    } else if (!state.terminal && !controller.signal.aborted) {
-      res.write(`data: ${JSON.stringify({ error: 'INCOMPLETE_GATEWAY_STREAM' })}\n\n`);
-    }
-    clearTimeout(timeout);
-    res.end('data: [DONE]\n\n');
+    res.write(chunk(config.gateway.modelId, output.choices[0].message.content));
+    res.write(chunk(config.gateway.modelId, undefined, 'stop'));
+    return res.end('data: [DONE]\n\n');
   });
+
   return router;
 };
 
 module.exports = {
+  buildRun,
   createInferenceRouter,
-  handleGatewayEvent,
+  readEvents,
   readRequest,
+  recoverRun,
+  validResult,
 };

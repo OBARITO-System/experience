@@ -51,7 +51,7 @@ const getAuthStrategies = (req) => {
     openidReuseEnabled,
     openidJwtAvailable,
     openIdReuseUserId,
-    strategies: obarito.strategies(useOpenIdJwt ? ['openidJwt', 'jwt'] : ['jwt']),
+    strategies: useOpenIdJwt ? ['openidJwt', 'jwt'] : ['jwt'],
   };
 };
 
@@ -100,6 +100,9 @@ const requireTermsAcceptanceOnRead = createTermsRouteGate({ getAppConfig });
  * for downstream Mongoose tenant isolation and structured logging.
  */
 const requireJwtAuth = (req, res, next) => {
+  if (obarito.requirePlatform(req, res, next)) {
+    return;
+  }
   const {
     tokenProvider,
     tokenSource,
@@ -196,10 +199,7 @@ const requireJwtAuth = (req, res, next) => {
           ...(info?.code === ACCOUNT_DELETION_CODE && { code: ACCOUNT_DELETION_CODE }),
         });
       }
-      if (
-        strategy === 'openidJwt' &&
-        !obarito.matchesReuseUser(getAuthenticatedUserId(user), openIdReuseUserId)
-      ) {
+      if (strategy === 'openidJwt' && getAuthenticatedUserId(user) !== openIdReuseUserId) {
         if (index + 1 < strategies.length) {
           logOpenIdFallbackAttempt({
             fallbackStrategy: strategies[index + 1],
@@ -214,16 +214,14 @@ const requireJwtAuth = (req, res, next) => {
       req.user = user;
       req.authStrategy = strategy;
       logFallbackSuccess(strategy);
-      return obarito.complete(req, res, next, () =>
-        requiredTwoFactorGate(req, res, next, () => {
-          tenantContextMiddleware(req, res, (tenantErr) => {
-            if (tenantErr) {
-              return next(tenantErr);
-            }
-            afterTermsGate(requireJwtTermsAcceptance, refreshCloudFrontCookies)(req, res, next);
-          });
-        }),
-      );
+      return requiredTwoFactorGate(req, res, next, () => {
+        tenantContextMiddleware(req, res, (tenantErr) => {
+          if (tenantErr) {
+            return next(tenantErr);
+          }
+          afterTermsGate(requireJwtTermsAcceptance, refreshCloudFrontCookies)(req, res, next);
+        });
+      });
     })(req, res, next);
   };
 

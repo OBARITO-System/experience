@@ -1,6 +1,7 @@
 import type { ObaritoResult } from './result';
 import MarkdownLite from '~/components/Chat/Messages/Content/MarkdownLite';
 import { parseResult } from './result';
+import SaveResult from './SaveResult';
 import useStartup from './useStartup';
 import { useLocalize } from '~/hooks';
 
@@ -90,9 +91,13 @@ function Result({ result }: { result: ObaritoResult }) {
     >
       <Content result={result} />
       {result.citations && (
-        <p className="text-text-secondary mt-2 text-xs">
-          {localize('com_obarito_result_sources', { 0: result.citations.length })}
-        </p>
+        <ul className="text-text-secondary mt-2 list-disc space-y-1 ps-5 text-xs">
+          {result.citations.map((citation) => (
+            <li key={`${citation.sourceId}:${citation.revisionId}`}>
+              {citation.sourceId} · {citation.revisionId}
+            </li>
+          ))}
+        </ul>
       )}
       {result.actions?.map((action, index) => (
         <p key={`${action.capability}-${index}`} className="text-text-secondary mt-1 text-xs">
@@ -100,6 +105,7 @@ function Result({ result }: { result: ObaritoResult }) {
           {action.pendingApproval ? ` · ${localize('com_obarito_approval_required')}` : ''}
         </p>
       ))}
+      <SaveResult result={result} />
     </section>
   );
 }

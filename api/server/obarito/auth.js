@@ -1,26 +1,35 @@
 const { tenantContextMiddleware } = require('@librechat/api');
-const { getExperienceConfig } = require('./config');
-const { requireIdentity } = require('./identity');
 
 const enabled = () =>
   ['1', 'true'].includes(process.env.OBARITO_EXPERIENCE_ENABLED?.trim().toLowerCase() ?? '');
 
-const strategies = (upstream) => (enabled() ? ['openidJwt'] : upstream);
+const requirePlatform = (req, res, next) => {
+  if (!enabled()) return false;
+  if (!req.user || req.authStrategy !== 'platform' || !req.obaritoActor) {
+    res.status(401).json({ code: 'PLATFORM_SESSION_REQUIRED' });
+    return true;
+  }
+  tenantContextMiddleware(req, res, (error) => {
+    if (error) return next(error);
+    next();
+  });
+  return true;
+};
 
-const useOpenId = (upstream) => enabled() || upstream;
-
-const matchesReuseUser = (actual, expected) =>
-  enabled() ? expected == null || actual === expected : actual === expected;
-
-const complete = (req, res, next, upstream) => {
-  const config = getExperienceConfig();
-  if (!config) return upstream();
-  return requireIdentity(config)(req, res, () => tenantContextMiddleware(req, res, next));
+const optionalPlatform = (req, res, next) => {
+  if (!enabled()) return false;
+  if (!req.user || req.authStrategy !== 'platform') {
+    next();
+    return true;
+  }
+  tenantContextMiddleware(req, res, (error) => {
+    if (error) return next(error);
+    next();
+  });
+  return true;
 };
 
 module.exports = {
-  complete,
-  strategies,
-  useOpenId,
-  matchesReuseUser,
+  optionalPlatform,
+  requirePlatform,
 };

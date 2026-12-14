@@ -78,4 +78,13 @@ describe('OBARITO Result transport', () => {
       expect(parseResult(marker({ ...result, kind, content }))?.ok).toBe(true);
     }
   });
+
+  it('keeps exact source and revision citations only', () => {
+    const citations = [{ sourceId: 'source-1', revisionId: 'revision-1' }];
+    expect(parseResult(marker({ ...result, citations }))?.ok).toBe(true);
+    expect(parseResult(marker({ ...result, citations: [{ sourceId: 'source-1' }] }))).toEqual({
+      ok: false,
+      error: 'malformed',
+    });
+  });
 });

@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react';
 import ChatForm from '~/components/Chat/Input/ChatForm';
+import InferenceStatus from './InferenceStatus';
 import usePlaceholder from './usePlaceholder';
 
 type Props = ComponentProps<typeof ChatForm> & {
@@ -7,5 +8,10 @@ type Props = ComponentProps<typeof ChatForm> & {
 };
 
 export default function Composer({ voice, placeholder, ...props }: Props) {
-  return <ChatForm {...props} placeholder={usePlaceholder(placeholder, voice)} />;
+  return (
+    <div className="contents">
+      <ChatForm {...props} placeholder={usePlaceholder(placeholder, voice)} />
+      <InferenceStatus />
+    </div>
+  );
 }

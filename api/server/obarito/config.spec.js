@@ -122,3 +122,24 @@ describe('OBARITO config', () => {
     );
   });
 });
+
+it('only accepts exact internal endpoints on an opted-in Compose network', () => {
+  const internal = {
+    ...env,
+    OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3000',
+    OBARITO_PLATFORM_ORIGIN: 'http://platform:3000',
+    OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:3010',
+  };
+  expect(() => getExperienceConfig(internal)).toThrow('must be an origin');
+  const enabled = { ...internal, OBARITO_COMPOSE_NETWORK: 'true' };
+  expect(getExperienceConfig(enabled).gateway.origin).toBe(internal.OBARITO_GATEWAY_ORIGIN);
+  for (const override of [
+    { DOMAIN_SERVER: internal.OBARITO_GATEWAY_ORIGIN },
+    { OBARITO_PLATFORM_ORIGIN: internal.OBARITO_GATEWAY_ORIGIN },
+    { OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3001' },
+    { OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:3010/path' },
+    { ALLOW_EMAIL_LOGIN: 'true' },
+  ]) {
+    expect(() => getExperienceConfig({ ...enabled, ...override })).toThrow();
+  }
+});

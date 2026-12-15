@@ -37,8 +37,17 @@ const required = (env, key) => {
   return value;
 };
 
+const composeOrigins = {
+  OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3000',
+  OBARITO_PLATFORM_ORIGIN: 'http://platform:3000',
+  OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:3010',
+};
+
 const parseOrigin = (env, key) => {
   const value = required(env, key);
+  if (env.OBARITO_COMPOSE_NETWORK === 'true' && value === composeOrigins[key]) {
+    return value;
+  }
   let url;
   try {
     url = new URL(value);

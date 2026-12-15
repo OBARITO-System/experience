@@ -158,6 +158,7 @@ const attachActor = (req, res, { actor, session, config }) =>
           user.id = user._id.toString();
           user.email = '';
           user.openidId = actor.identityId;
+          user.name = actor.displayName;
           user.obaritoKind = actor.kind;
           user.federatedTokens = {
             access_token: session,

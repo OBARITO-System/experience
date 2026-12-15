@@ -728,6 +728,9 @@ export function copyPublicAssets(): Plugin {
       outDir = path.resolve(config.root, config.build.outDir);
     },
     async writeBundle() {
+      await fs.promises.cp(path.join(publicDir, 'obarito'), path.join(outDir, 'obarito'), {
+        recursive: true,
+      });
       await fs.promises.cp(path.join(publicDir, 'assets'), path.join(outDir, 'assets'), {
         recursive: true,
       });

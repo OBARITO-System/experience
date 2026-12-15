@@ -116,6 +116,16 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO Platform adapter requires config');
   const router = express.Router();
 
+  // Expose only the selected bridge, without provider URLs, keys or other catalogs.
+  router.get('/endpoints', requireJwtAuth, (_req, res) =>
+    res.json({
+      OBARITO: { type: 'custom', userProvide: false, userProvideURL: false, modelDisplayLabel: 'OBARITO' },
+    }),
+  );
+  router.get('/models', requireJwtAuth, (_req, res) =>
+    res.json({ OBARITO: [config.gateway.modelId] }),
+  );
+
   router.post(
     ['/auth/passkey/login/options', '/auth/passkeys/login/options'],
     requireSameOrigin,

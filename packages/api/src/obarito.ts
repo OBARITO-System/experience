@@ -4,7 +4,7 @@ export function obaritoChatRoute(
   path: string,
   body: Record<string, unknown> | undefined,
   model: string | undefined,
-) {
+): 'submit' | 'transport' | null {
   if (
     method === 'POST' &&
     path === '/agents/chat/OBARITO' &&

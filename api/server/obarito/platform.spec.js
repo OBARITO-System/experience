@@ -44,7 +44,7 @@ describe('OBARITO Platform adapter', () => {
       json: async () => ({ challengeId: 'challenge-1', options: { challenge: 'encoded' } }),
     });
     const response = await request(createApp(fetcher))
-      .post('/api/auth/passkeys/login/options')
+      .post('/api/auth/passkey/login/options')
       .send({});
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
@@ -64,7 +64,7 @@ describe('OBARITO Platform adapter', () => {
       },
     });
     const response = await request(createApp(fetcher))
-      .post('/api/auth/passkeys/login/verify')
+      .post('/api/auth/passkey/login/verify')
       .send({ sessionId: 'challenge-1', credential: { id: 'credential-1' } });
     expect(response.status).toBe(200);
     expect(response.body).toEqual({});

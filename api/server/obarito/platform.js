@@ -69,7 +69,7 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO Platform adapter requires config');
   const router = express.Router();
 
-  router.post('/auth/passkeys/login/options', requireSameOrigin, async (_req, res) => {
+  router.post(['/auth/passkey/login/options', '/auth/passkeys/login/options'], requireSameOrigin, async (_req, res) => {
     let upstream;
     try {
       upstream = await fetcher(config.platform.passkeyOptionsUrl, {
@@ -97,7 +97,7 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     return res.status(200).json({ options: body.options, sessionId: body.challengeId });
   });
 
-  router.post('/auth/passkeys/login/verify', requireSameOrigin, async (req, res) => {
+  router.post(['/auth/passkey/login/verify', '/auth/passkeys/login/verify'], requireSameOrigin, async (req, res) => {
     const challengeId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
     const response = req.body?.credential;
     if (!challengeId || !response) {

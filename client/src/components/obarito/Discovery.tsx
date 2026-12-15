@@ -1,5 +1,5 @@
-import { useChatFormContext } from '~/Providers';
 import type { TranslationKeys } from '~/hooks';
+import { useChatFormContext } from '~/Providers';
 import { useLocalize } from '~/hooks';
 import { commands } from './Commands';
 import useStartup from './useStartup';
@@ -12,6 +12,7 @@ const examples: Array<[TranslationKeys, string | null]> = [
   ['com_obarito_example_multilingual', null],
   ['com_obarito_example_contribute', commands.register],
   ['com_obarito_example_correct', commands.correct],
+  ['com_obarito_example_economy', null],
 ];
 
 /** Landing guidance from the original OBARITO home: examples, then the public links. */

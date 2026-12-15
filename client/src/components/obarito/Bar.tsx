@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
 import * as Menu from '@ariakit/react/menu';
-import { BookOpen, LogOut, UserRound } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BookOpen, Coins, LogOut, UserRound } from 'lucide-react';
 import { useAuthContext } from '~/hooks/AuthContext';
-import { useLocalize } from '~/hooks';
 import { experience, isGuest } from './config';
-import Knowledge from './Knowledge';
+import { useLocalize } from '~/hooks';
 import useStartup from './useStartup';
+import Knowledge from './Knowledge';
+import Economy from './Economy';
 import Account from './Account';
 
 const quiet =
@@ -20,7 +21,7 @@ export default function Bar() {
   const { user } = useAuthContext();
   const { data: config } = useStartup();
   const trigger = useRef<HTMLButtonElement>(null);
-  const [dialog, setDialog] = useState<'account' | 'knowledge' | null>(null);
+  const [dialog, setDialog] = useState<'account' | 'knowledge' | 'economy' | null>(null);
   if (!experience(config)) return null;
   const landing = /^\/c\/new\/?$/.test(location.pathname);
 
@@ -78,6 +79,10 @@ export default function Bar() {
                 <BookOpen className="icon-md" aria-hidden="true" />
                 {localize('com_obarito_knowledge')}
               </Menu.MenuItem>
+              <Menu.MenuItem onClick={() => setDialog('economy')} className="select-item text-sm">
+                <Coins className="icon-md" aria-hidden="true" />
+                {localize('com_obarito_economy')}
+              </Menu.MenuItem>
               <Menu.MenuItem onClick={() => void signOut()} className="select-item text-sm">
                 <LogOut className="icon-md" aria-hidden="true" />
                 {localize('com_obarito_sign_out')}
@@ -91,6 +96,9 @@ export default function Bar() {
       )}
       {dialog === 'knowledge' && (
         <Knowledge open onOpenChange={() => setDialog(null)} triggerRef={trigger} />
+      )}
+      {dialog === 'economy' && (
+        <Economy open onOpenChange={() => setDialog(null)} triggerRef={trigger} />
       )}
     </header>
   );

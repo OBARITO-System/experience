@@ -61,12 +61,12 @@ import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilte
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
 import { resetFacetsAtom } from '~/components/Conversations/facets';
 import { isPublicRoute, appBasePath } from '~/Providers/themeCache';
+import { isGuest } from '~/components/obarito/config';
 import { resetMCPStateAtom } from '~/store/mcp';
 import Retry from '~/components/Auth/Retry';
 import useLocalize from './useLocalize';
 import useTimeout from './useTimeout';
 import store from '~/store';
-import { isGuest } from '~/components/obarito/config';
 
 const AuthContext = (import.meta.hot?.data?.__AuthContext ??
   createContext<TAuthContext | undefined>(undefined)) as React.Context<TAuthContext | undefined>;

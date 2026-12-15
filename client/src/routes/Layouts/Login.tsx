@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useRecoilState } from 'recoil';
-import { useAuthContext } from '~/hooks/AuthContext';
 import { isGuest } from '~/components/obarito/config';
+import { useAuthContext } from '~/hooks/AuthContext';
 import StartupLayout from './Startup';
 import store from '~/store';
 

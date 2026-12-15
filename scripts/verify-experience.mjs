@@ -66,6 +66,7 @@ const commands = [
       'src/components/obarito/Account.spec.tsx',
       'src/components/obarito/Actions.spec.tsx',
       'src/components/obarito/AuthLinks.spec.tsx',
+      'src/components/obarito/Economy.spec.tsx',
     ],
   },
 ];

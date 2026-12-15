@@ -225,6 +225,7 @@ const getExperienceConfig = (env = process.env) => {
       consentsUrl: new URL('/v1/consents', platformOrigin).href,
       memoryUrl: new URL('/v1/workspace/memory', platformOrigin).href,
       searchUrl: new URL('/v1/search', platformOrigin).href,
+      contributorUrl: new URL('/v1/contributor', platformOrigin).href,
       sessionsUrl: new URL('/v1/sessions', platformOrigin).href,
       grantsUrl: new URL('/v1/inference/grants', platformOrigin).href,
       timeoutMs: parseInteger(

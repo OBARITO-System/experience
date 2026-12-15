@@ -14,6 +14,8 @@ const FORGET_MEMORY =
   /^(?:please\s+)?forget (?:everything|all(?: of)? (?:my |your )?memor(?:y|ies))(?: about me)?\s*[.!]*$/i;
 const DISCOVER =
   /^(?:please\s+)?(?:find|search(?:\s+for)?|discover|look up|show me)\s+(?:(?:published|public|shared)\s+)?(?:knowledge|information|services?|sources?)\s+(?:about|on|for|regarding)\s+([\s\S]{2,500}?)\s*[?.!]*$/i;
+const ECONOMY =
+  /^(?:please\s+)?(?:(?:show|open|check|view|what(?:'s| is| are))(?:\s+me)?\s+)?(?:my\s+)?(?:knowledge economy|contributor (?:ledger|earnings|balance)|(?:contribution|knowledge) (?:earnings|rewards)|earnings)(?:\s+(?:summary|status|balance))?\s*[?.!]*$/i;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -22,6 +24,7 @@ const intent = (value) => {
   if (!input || input.length > 2100 || input.startsWith('/')) return;
   let match = input.match(LIST_MEMORY);
   if (match) return { kind: 'memory.list' };
+  if (ECONOMY.test(input)) return { kind: 'economy.summary' };
   match = input.match(FORGET_MEMORY);
   if (match) return { kind: 'memory.forget' };
   match = input.match(SAVE_MEMORY);
@@ -79,8 +82,58 @@ const listMemories = async ({ config, fetcher, session }) => {
   return Array.isArray(body?.items) ? body.items : [];
 };
 
+const amount = ({ amountMinor, currency }) => {
+  const minor = BigInt(amountMinor ?? 0);
+  const sign = minor < 0n ? '-' : '';
+  const abs = minor < 0n ? -minor : minor;
+  return `${sign}${abs / 100n}.${String(abs % 100n).padStart(2, '0')} ${currency}`;
+};
+
+/** Knowledge Economy summary from the Platform contributor utilization, ledger and payouts. */
+const economySummary = async ({ config, fetcher, session }) => {
+  const base = config.platform.contributorUrl;
+  const [utilization, ledger, payouts] = await Promise.all(
+    ['utilization', 'ledger', 'payouts'].map((path) =>
+      platformCall({ config, fetcher, session, url: `${base}/${path}` }),
+    ),
+  );
+  const used = (utilization?.items ?? []).reduce(
+    (total, item) => ({
+      eligible: total.eligible + Number(item.eligibleUses ?? 0),
+      excluded: total.excluded + Number(item.excludedSignals ?? 0),
+    }),
+    { eligible: 0, excluded: 0 },
+  );
+  const balances = (ledger?.balances ?? []).map(amount);
+  const pending = (payouts?.items ?? []).filter((item) => item.state !== 'paid').length;
+  const synthetic = ledger?.classification === 'synthetic';
+  return {
+    columns: ['Knowledge Economy', 'Value'],
+    rows: [
+      ['Contributions used in answers', String((utilization?.items ?? []).length)],
+      ['Eligible uses', String(used.eligible)],
+      ['Excluded signals', String(used.excluded)],
+      ['Allocations', String((ledger?.items ?? []).length)],
+      [
+        synthetic ? 'Balance (pre-launch, held)' : 'Balance',
+        balances.length ? balances.join(', ') : 'None yet',
+      ],
+      [
+        'Payouts',
+        ledger?.payoutStatus === 'blocked'
+          ? 'Not yet open'
+          : `${pending} pending of ${(payouts?.items ?? []).length}`,
+      ],
+      ['Policy', utilization?.policyVersion ?? 'Unavailable'],
+    ],
+  };
+};
+
 /** Executes an explicitly requested personal operation and returns a typed result. */
 const runOperation = async ({ operation, config, fetcher, session }) => {
+  if (operation.kind === 'economy.summary') {
+    return result('table', await economySummary({ config, fetcher, session }));
+  }
   if (operation.kind === 'memory.save') {
     const consent = await platformCall({
       config,
@@ -203,6 +256,7 @@ const historyOf = (messages) => {
 
 module.exports = {
   discoveryQuery,
+  economySummary,
   historyOf,
   intent,
   languageOf,

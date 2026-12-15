@@ -4,6 +4,7 @@ const { rateLimit } = require('express-rate-limit');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { COOKIE, attachActor, resolveActor } = require('./session');
+const { economySummary } = require('./operations');
 
 const WEB_DEVICE = { name: 'OBARITO Web', platform: 'web' };
 const limiter = (limit, windowMs) =>
@@ -382,6 +383,18 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
       res.setHeader('content-disposition', disposition);
     }
     return res.status(200).send(Buffer.from(bytes));
+  });
+  proxy('get', '/platform/contributor/utilization', '/contributor/utilization');
+  proxy('get', '/platform/contributor/ledger', '/contributor/ledger');
+  proxy('get', '/platform/contributor/payouts', '/contributor/payouts');
+  router.get('/platform/economy', requireJwtAuth, async (req, res) => {
+    const session = req.headers.cookie ? cookies.parse(req.headers.cookie)[COOKIE] : undefined;
+    if (!session) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+    try {
+      return res.status(200).json(await economySummary({ config, fetcher, session }));
+    } catch {
+      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+    }
   });
   proxy('get', '/platform/capabilities', '/capabilities');
   proxy('post', '/platform/search', '/search');

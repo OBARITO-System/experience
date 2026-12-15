@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { TStartupConfig } from 'librechat-data-provider';
 import { GoogleIcon, disabledFillClasses } from '@librechat/client';
-import PasskeySignIn from '~/components/Auth/PasskeySignIn';
+import type { TStartupConfig } from 'librechat-data-provider';
+import type { FormEvent } from 'react';
 import type { TranslationKeys } from '~/hooks';
+import PasskeySignIn from '~/components/Auth/PasskeySignIn';
 import { useLocalize } from '~/hooks';
 import { experience } from './config';
 

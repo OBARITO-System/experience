@@ -41,6 +41,7 @@ export type ObaritoResult = {
     qualityStatus?: string;
     uri?: string;
     label?: string;
+    attribution?: string;
   }>;
   actions?: ResultAction[];
   status: string;

@@ -1,7 +1,6 @@
 import type { TranslationKeys } from '~/hooks';
 import { useChatFormContext } from '~/Providers';
 import { useLocalize } from '~/hooks';
-import { commands } from './Commands';
 import useStartup from './useStartup';
 import { experience } from './config';
 
@@ -10,8 +9,7 @@ const examples: Array<[TranslationKeys, string | null]> = [
   ['com_obarito_example_recall', null],
   ['com_obarito_example_discover', null],
   ['com_obarito_example_multilingual', null],
-  ['com_obarito_example_contribute', commands.register],
-  ['com_obarito_example_correct', commands.correct],
+  ['com_obarito_example_contribute', null],
   ['com_obarito_example_economy', null],
 ];
 

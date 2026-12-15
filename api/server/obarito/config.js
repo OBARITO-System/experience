@@ -259,6 +259,12 @@ const getExperienceConfig = (env = process.env) => {
         0,
         5000,
       ),
+      discoveryTimeoutMs: parseInteger(env, 'OBARITO_DISCOVERY_TIMEOUT_MS', 2500, 250, 10000),
+      contributorToken:
+        typeof env.OBARITO_KNOWLEDGE_CONTRIBUTOR_TOKEN === 'string' &&
+        env.OBARITO_KNOWLEDGE_CONTRIBUTOR_TOKEN.trim().length >= 32
+          ? env.OBARITO_KNOWLEDGE_CONTRIBUTOR_TOKEN.trim()
+          : undefined,
     },
     oidc,
     public: {

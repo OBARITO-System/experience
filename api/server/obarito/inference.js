@@ -8,11 +8,13 @@ const {
   intent,
   languageOf,
   personalContext,
+  relevant,
   runOperation,
 } = require('./operations');
 const {
   correctService,
   parseCommand,
+  publishService,
   registerService,
   reviewService,
   searchService,
@@ -249,19 +251,64 @@ const validResult = (body, runId, config, searchItems = []) => {
           item?.citation?.sourceId === citation.sourceId &&
           item?.citation?.revisionId === citation.revisionId,
       );
-      return {
-        ...hit?.citation,
-        sourceId: citation.sourceId,
-        revisionId: citation.revisionId,
-        ...(hit?.publicationId ? { publicationId: hit.publicationId } : {}),
-        ...(hit?.observedAt ? { observedAt: hit.observedAt } : {}),
-        ...(hit?.verificationStatus ? { verificationStatus: hit.verificationStatus } : {}),
-        ...(hit?.qualityStatus ? { qualityStatus: hit.qualityStatus } : {}),
-      };
+      return citationOf(hit, citation.sourceId, citation.revisionId);
     }),
     actions: [],
     status: 'completed',
   };
+};
+
+const CONTRIBUTOR = /^Contributed by (.{1,200}?):\s/;
+
+const citationOf = (hit, sourceId, revisionId) => {
+  const contributor = typeof hit?.snippet === 'string' ? hit.snippet.match(CONTRIBUTOR)?.[1] : '';
+  return {
+    ...hit?.citation,
+    sourceId,
+    revisionId,
+    ...(hit?.publicationId ? { publicationId: hit.publicationId } : {}),
+    ...(hit?.observedAt ? { observedAt: hit.observedAt } : {}),
+    ...(hit?.verificationStatus ? { verificationStatus: hit.verificationStatus } : {}),
+    ...(hit?.qualityStatus ? { qualityStatus: hit.qualityStatus } : {}),
+    ...(contributor ? { attribution: `Contributed by ${contributor}` } : {}),
+  };
+};
+
+/**
+ * Records that an answer used published knowledge, through the existing Knowledge Economy:
+ * Platform decides eligibility (self-use is excluded) and deduplicates per reader, document
+ * and day. Failures never affect the answer.
+ */
+const recordUtilization = async ({ config, fetcher, session, result, searchItems = [] }) => {
+  if (!session || !result.citations.length) return;
+  const day = new Date().toISOString().slice(0, 10);
+  const digest = crypto.createHash('sha256').update(result.content).digest('hex');
+  const cited = searchItems.filter((item) =>
+    result.citations.some((citation) => citation.revisionId === item?.revisionId),
+  );
+  await Promise.all(
+    cited.map((item) =>
+      fetcher(new URL('/v1/internal/utilization', config.platform.origin).href, {
+        method: 'POST',
+        headers: {
+          accept: JSON_TYPE,
+          'content-type': JSON_TYPE,
+          cookie: `${COOKIE}=${session}`,
+        },
+        body: JSON.stringify({
+          resourceType: 'search_document',
+          resourceId: item.id,
+          revisionId: item.revisionId,
+          signalType: 'useful_outcome',
+          evidenceKind: 'completed_task',
+          evidenceDigest: digest,
+          outcomeKey: `answer:${item.id}:${day}`,
+        }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(config.platform.timeoutMs),
+      }).catch(() => undefined),
+    ),
+  );
 };
 
 const readEvents = async (
@@ -462,6 +509,41 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
 
     const operation = command ? undefined : intent(request.text);
+    if (operation?.kind === 'knowledge.publish') {
+      const actor = req.obaritoActor;
+      let result;
+      if (!actor || actor.kind === 'guest') {
+        result = {
+          schemaVersion: RESULT_VERSION,
+          kind: 'text',
+          id: crypto.randomUUID(),
+          content:
+            'To publish knowledge under your name and earn from it in the Knowledge Economy, sign in or create an account first. You can keep asking questions as a guest.',
+          actions: [],
+          status: 'completed',
+        };
+      } else {
+        try {
+          result = await publishService({
+            contribution: {
+              content: operation.content,
+              label: operation.label,
+              language: languageOf(req.get('accept-language')),
+              contributor: actor.displayName,
+            },
+            actor,
+            config,
+            fetcher,
+          });
+        } catch (error) {
+          return safeError(res, 503, error.code ?? 'KNOWLEDGE_PUBLICATION_FAILED');
+        }
+      }
+      const output = directCompletion(result, request.stream);
+      if (!request.stream) return res.status(200).json(output);
+      res.status(200).type(SSE_TYPE);
+      return res.end(output);
+    }
     if (operation && operation.kind !== 'knowledge.discover') {
       const session = sessionValue(req);
       if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
@@ -477,14 +559,17 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
     if (!command) {
       const session = sessionValue(req);
-      if (operation?.kind === 'knowledge.discover' && session) {
+      const query = discoveryQuery(operation?.query ?? request.text);
+      if (query) {
         try {
-          const searchItems = await searchService({
-            query: discoveryQuery(operation.query, languageOf(req.get('accept-language'))),
+          const found = await searchService({
+            query,
             config,
             fetcher,
             session,
+            timeoutMs: config.knowledge.discoveryTimeoutMs,
           });
+          const searchItems = relevant(found);
           request.searchItems = searchItems;
           request.evidence = evidenceFrom(searchItems);
         } catch {
@@ -708,6 +793,18 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
     const result = validResult(body, run.runId, config, request.searchItems);
     if (!result) return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
+    if (result.citations.length === 0 && request.searchItems?.length) {
+      result.citations = request.searchItems
+        .filter((item) => item?.citation?.sourceId && item?.revisionId)
+        .map((item) => citationOf(item, item.citation.sourceId, item.revisionId));
+    }
+    void recordUtilization({
+      config,
+      fetcher,
+      session: sessionValue(req),
+      result,
+      searchItems: request.searchItems,
+    });
 
     const output = completion(body, result);
     if (!request.stream) return res.status(200).json(output);

@@ -96,6 +96,7 @@ function Result({ result }: { result: ObaritoResult }) {
           {result.citations.map((citation) => (
             <li key={`${citation.sourceId}:${citation.revisionId}`}>
               <span>{citation.label ?? citation.sourceId}</span>
+              {citation.attribution && <span className="block">{citation.attribution}</span>}
               <span className="block">
                 {citation.entityId && `${localize('com_obarito_entity')}: ${citation.entityId} · `}
                 {citation.revisionId}

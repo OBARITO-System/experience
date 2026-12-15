@@ -16,8 +16,23 @@ const DISCOVER =
   /^(?:please\s+)?(?:find|search(?:\s+for)?|discover|look up|show me)\s+(?:(?:published|public|shared)\s+)?(?:knowledge|information|services?|sources?)\s+(?:about|on|for|regarding)\s+([\s\S]{2,500}?)\s*[?.!]*$/i;
 const ECONOMY =
   /^(?:please\s+)?(?:(?:show|open|check|view|what(?:'s| is| are))(?:\s+me)?\s+)?(?:my\s+)?(?:knowledge economy|contributor (?:ledger|earnings|balance)|(?:contribution|knowledge) (?:earnings|rewards)|earnings)(?:\s+(?:summary|status|balance))?\s*[?.!]*$/i;
+const PUBLISH =
+  /^(?:please\s+)?(?:publish|contribute|share (?:this |that )?(?:publicly|with everyone|with the (?:knowledge )?network)|add (?:this |that )?to the (?:living )?knowledge network)(?:\s+(?:this|that|the following))?(?:\s+knowledge)?(?:\s+that)?\s*[:,-]?\s+([\s\S]{10,2000})$/i;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
+/** A short, readable topic for a contribution: its subject, else its opening words. */
+const topicOf = (content) => {
+  const sentence = content.split(/(?<=[.!?。؟])\s/u)[0];
+  const subject = sentence
+    .split(
+      /\s+(?:is|are|was|were|can|will|does|do|opens?|closes?|has|have|offers?|costs?|provides?|serves?|tests?|runs?|sells?|helps?|accepts?|gives?|charges?|treats?)\s+|\s*[:—–]\s+/iu,
+    )[0]
+    .replace(/[.!?,;。؟]+$/u, '')
+    .trim();
+  const topic = subject.length >= 3 && subject.length <= 120 ? subject : sentence.slice(0, 80);
+  return topic.replace(/[.!?,;]+$/u, '').trim();
+};
 
 const intent = (value) => {
   const input = text(value);
@@ -25,6 +40,11 @@ const intent = (value) => {
   let match = input.match(LIST_MEMORY);
   if (match) return { kind: 'memory.list' };
   if (ECONOMY.test(input)) return { kind: 'economy.summary' };
+  match = input.match(PUBLISH);
+  if (match) {
+    const content = text(match[1]);
+    return { kind: 'knowledge.publish', content, label: topicOf(content) };
+  }
   match = input.match(FORGET_MEMORY);
   if (match) return { kind: 'memory.forget' };
   match = input.match(SAVE_MEMORY);
@@ -187,14 +207,41 @@ const runOperation = async ({ operation, config, fetcher, session }) => {
   }
 };
 
-const discoveryQuery = (query, language) => ({
-  query,
-  scope: 'public',
-  languages: [...new Set([language, 'en'])],
-  limit: 10,
-  cursor: null,
-  filters: {},
-});
+const STOP_WORDS = new Set(
+  'a an and are as at be but by can could do does did for from had has have how i if in into is it its me my of on or our please should so tell than that the their them then there these they this to us was we were what when where which who why will with would you your about any some get find know need want'.split(
+    ' ',
+  ),
+);
+const MIN_RELEVANCE = 0.1;
+
+/** Content words of an ordinary question, matched as alternatives in any language. */
+const keywordsOf = (value) =>
+  [
+    ...new Set(
+      (
+        text(value)
+          .toLowerCase()
+          .normalize('NFKC')
+          .match(/[\p{L}\p{N}_-]+/gu) ?? []
+      ).filter((word) => word.length > 1 && !STOP_WORDS.has(word)),
+    ),
+  ].slice(0, 12);
+
+const discoveryQuery = (query) => {
+  const keywords = keywordsOf(query);
+  if (keywords.length === 0) return;
+  return {
+    query: keywords.join(' or '),
+    scope: 'public',
+    languages: [],
+    limit: 5,
+    cursor: null,
+    filters: {},
+  };
+};
+
+const relevant = (items) =>
+  items.filter((item) => Number(item?.score) >= MIN_RELEVANCE).slice(0, 3);
 
 /** Personal context sent with an ordinary answer: saved memories and recent turns. */
 const personalContext = async ({ config, fetcher, session, history }) => {
@@ -256,6 +303,8 @@ const historyOf = (messages) => {
 
 module.exports = {
   discoveryQuery,
+  keywordsOf,
+  relevant,
   economySummary,
   historyOf,
   intent,

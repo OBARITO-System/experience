@@ -328,8 +328,100 @@ const reviewService = async ({ command, config, fetcher }) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const searchService = async ({ query, config, fetcher, session, expectedPublicationId }) => {
-  if (!session) throw failure('PLATFORM_SESSION_REQUIRED');
+const contributorHeaders = (config, actor) => {
+  const token = config.knowledge.contributorToken;
+  if (!token || !uuid(actor?.identityId)) throw failure('KNOWLEDGE_ATTRIBUTION_UNAVAILABLE');
+  return { authorization: `Bearer ${token}`, 'x-obarito-contributor-id': actor.identityId };
+};
+
+const PUBLIC_RIGHTS = {
+  retrieve: true,
+  redistribute: true,
+  commercialize: false,
+  train: false,
+  publicAuthorized: true,
+};
+
+/**
+ * Publishes a contribution made in conversation to the Living Knowledge Network: the
+ * contributor's own words become a cited, publicly discoverable claim attributed to them.
+ */
+const publishService = async ({ contribution, actor, config, fetcher }) => {
+  const headers = { 'content-type': JSON_TYPE, ...contributorHeaders(config, actor) };
+  const attribution = `Contributed to OBARITO by ${contribution.contributor}`;
+  let created;
+  for (const label of [
+    contribution.label,
+    `${contribution.label.slice(0, 180)} (${crypto.randomUUID().slice(0, 8)})`,
+  ]) {
+    try {
+      created = await call({
+        fetcher,
+        url: knowledgeUrl(config, '/entities'),
+        method: 'POST',
+        headers: { ...headers, 'idempotency-key': idempotency() },
+        body: { kind: 'service', label, aliases: [] },
+        timeoutMs: config.knowledge.timeoutMs,
+      });
+      break;
+    } catch (error) {
+      if (error.code !== 'SEARCH_INTELLIGENCE_409') throw error;
+    }
+  }
+  if (!created) throw failure('KNOWLEDGE_ENTITY_CONFLICT');
+  const submitted = await call({
+    fetcher,
+    url: knowledgeUrl(config, '/intake/text'),
+    method: 'POST',
+    headers: {
+      ...headers,
+      'idempotency-key': idempotency(),
+      'if-match': created.response.headers.get('etag') ?? '"1"',
+    },
+    body: {
+      entityId: created.body.id,
+      language: contribution.language,
+      predicate: `Contributed by ${contribution.contributor}`,
+      value: contribution.content,
+      attribution,
+      rights: PUBLIC_RIGHTS,
+    },
+    timeoutMs: config.knowledge.timeoutMs,
+  });
+  const revisionId = submitted.body.revisionId ?? submitted.body.id;
+  const approved = await call({
+    fetcher,
+    url: knowledgeUrl(config, `/revisions/${encodeURIComponent(revisionId)}/reviews`),
+    method: 'POST',
+    headers: { ...headers, 'idempotency-key': idempotency(), 'if-match': '"1"' },
+    body: {
+      decision: 'approve',
+      note: 'Published by its contributor through conversation.',
+      audience: 'public',
+    },
+    timeoutMs: config.knowledge.timeoutMs,
+  });
+  const publicationId = approved.response.headers.get('location')?.split('/').pop();
+  return {
+    schemaVersion: 1,
+    kind: 'text',
+    id: publicationId ?? revisionId,
+    content: `Published to the Living Knowledge Network as "${created.body.label ?? contribution.label}", credited to ${contribution.contributor}.\n\nAnyone, including guests, can now find it by asking about it. When answers use it, it counts toward your Knowledge Economy.`,
+    citations: [],
+    actions: [],
+    status: 'completed',
+  };
+};
+
+const searchService = async ({
+  query,
+  config,
+  fetcher,
+  session,
+  expectedPublicationId,
+  timeoutMs = config.platform.timeoutMs,
+}) => {
+  if (!session && query.scope !== 'public') throw failure('PLATFORM_SESSION_REQUIRED');
   const attempts = config.knowledge.searchProjectionRetries + 1;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const found = await call({
@@ -338,10 +430,10 @@ const searchService = async ({ query, config, fetcher, session, expectedPublicat
       method: 'POST',
       headers: {
         'content-type': JSON_TYPE,
-        cookie: `obarito_session=${session}`,
+        ...(session ? { cookie: `obarito_session=${session}` } : {}),
       },
       body: query,
-      timeoutMs: config.platform.timeoutMs,
+      timeoutMs,
     });
     if (!Array.isArray(found.body?.items)) throw failure('INVALID_SEARCH_RESPONSE');
     if (
@@ -360,6 +452,7 @@ const searchService = async ({ query, config, fetcher, session, expectedPublicat
 module.exports = {
   correctService,
   parseCommand,
+  publishService,
   registerService,
   reviewService,
   searchService,

@@ -1,0 +1,284 @@
+jest.mock('~/server/middleware', () => ({
+  requireJwtAuth: (_req, _res, next) => next(),
+}));
+
+const express = require('express');
+const request = require('supertest');
+const { createInferenceRouter } = require('./inference');
+
+const PLATFORM = 'https://platform.obarito.test';
+const KNOWLEDGE = 'https://knowledge.obarito.test';
+const GATEWAY = 'https://intelligence.obarito.test';
+const TOKEN = 'k'.repeat(40);
+
+const config = {
+  origin: 'https://experience.obarito.test',
+  gateway: {
+    origin: GATEWAY,
+    runUrl: `${GATEWAY}/v1/inference/runs`,
+    modelId: 'obarito-primary',
+    modelDigest: `sha256:${'a'.repeat(64)}`,
+    maxContextChars: 40000,
+    maxOutputTokens: 512,
+    maxInputTokens: 16000,
+    maxCostMinorUnits: 0,
+    maxStreamBytes: 2_000_000,
+    timeoutMs: 30000,
+  },
+  platform: {
+    origin: PLATFORM,
+    grantsUrl: `${PLATFORM}/v1/inference/grants`,
+    memoryUrl: `${PLATFORM}/v1/workspace/memory`,
+    timeoutMs: 5000,
+  },
+  knowledge: {
+    origin: KNOWLEDGE,
+    timeoutMs: 5000,
+    searchProjectionRetries: 0,
+    searchProjectionDelayMs: 0,
+    discoveryTimeoutMs: 2500,
+    contributorToken: TOKEN,
+  },
+};
+
+const actors = {
+  amina: {
+    identityId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+    tenantId: '019b2a3c-4d5e-7f60-8a1b-000000000001',
+    displayName: 'Amina',
+    kind: 'password',
+    scopes: ['inference:answer'],
+  },
+  guest: {
+    identityId: '019b2a3c-4d5e-7f60-8a1b-0000000000g1',
+    tenantId: '019b2a3c-4d5e-7f60-8a1b-000000000002',
+    displayName: 'Guest',
+    kind: 'guest',
+    scopes: ['inference:answer'],
+  },
+};
+
+const json = (body, status = 200, headers = {}) => ({
+  ok: status < 400,
+  status,
+  headers: { get: (name) => headers[name] ?? null },
+  json: async () => body,
+  text: async () => JSON.stringify(body),
+});
+
+/** In-memory Knowledge, Platform and Intelligence implementing the contracts the adapter uses. */
+const network = () => {
+  const state = { documents: [], utilization: [], knowledgeCalls: [], searches: [], runs: [] };
+  const fetcher = jest.fn(async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    const cookie = init.headers?.cookie;
+    if (url.startsWith(KNOWLEDGE)) {
+      state.knowledgeCalls.push({ pathname, headers: init.headers, body });
+      if (pathname === '/v1/knowledge/entities') {
+        state.label = body.label;
+        return json({ id: 'entity-1', label: body.label }, 201, { etag: '"1"' });
+      }
+      if (pathname === '/v1/knowledge/intake/text') {
+        state.claim = body;
+        return json({ id: 'contribution-1', revisionId: 'revision-1', state: 'submitted' }, 201);
+      }
+      if (pathname === '/v1/knowledge/revisions/revision-1/reviews') {
+        state.documents.push({
+          id: 'document-1',
+          ownerId: init.headers['x-obarito-contributor-id'],
+          audience: body.audience,
+          title: state.label,
+          snippet: `${state.claim.predicate}: ${state.claim.value}`,
+        });
+        return json({ id: 'review-1' }, 201, {
+          location: '/v1/knowledge/publications/publication-1',
+        });
+      }
+    }
+    if (url === `${PLATFORM}/v1/search`) {
+      state.searches.push({ body, cookie });
+      const words = body.query.split(' or ');
+      const items = state.documents
+        .filter((document) => document.audience === 'public')
+        .map((document) => {
+          const haystack = `${document.title} ${document.snippet}`.toLowerCase();
+          const score = words.filter((word) => haystack.includes(word)).length / words.length;
+          return {
+            id: document.id,
+            title: document.title,
+            snippet: document.snippet,
+            score,
+            revisionId: 'revision-1',
+            publicationId: 'publication-1',
+            citation: { sourceId: 'source-1', revisionId: 'revision-1', label: document.title },
+          };
+        })
+        .filter((item) => item.score > 0);
+      return json({ items, nextCursor: null });
+    }
+    if (url === `${PLATFORM}/v1/internal/utilization`) {
+      const document = state.documents.find((item) => item.id === body.resourceId);
+      const reader = Object.values(actors).find(
+        (actor) => cookie === `obarito_session=${actor.kind}`,
+      );
+      state.utilization.push({
+        ...body,
+        eligible: body.signalType === 'useful_outcome' && document.ownerId !== reader.identityId,
+        ownerId: document.ownerId,
+      });
+      return json({ eligible: true }, 202);
+    }
+    if (url === `${PLATFORM}/v1/workspace/memory`) return json({ items: [] });
+    if (url.startsWith(`${PLATFORM}/v1/inference/grants`)) {
+      const actor = Object.values(actors).find((item) => cookie === `obarito_session=${item.kind}`);
+      const grant = {
+        id: 'grant-1',
+        actorId: actor.identityId,
+        tenantId: actor.tenantId,
+        sessionId: 'session-1',
+        audience: 'experience',
+        scope: 'inference:answer',
+      };
+      if (init.method === 'DELETE') return json({}, 204);
+      if (pathname.endsWith('/verify')) {
+        return json({ permitted: true, grantId: grant.id, ...grant });
+      }
+      return json(grant, 201);
+    }
+    if (url === config.gateway.runUrl) {
+      state.runs.push(body);
+      return json({
+        schemaVersion: '1.0.0',
+        runId: body.runId,
+        status: 'completed',
+        model: {
+          manifestId: config.gateway.modelId,
+          digest: config.gateway.modelDigest,
+          version: '1',
+          kind: 'llm',
+          evaluationStatus: 'evaluated',
+        },
+        proposal: {
+          kind: 'text',
+          content: body.input.evidence.length
+            ? `According to OBARITO knowledge: ${body.input.evidence[0].text}`
+            : 'I do not have published knowledge about that.',
+          citations: [],
+          actions: [],
+        },
+        usage: { inputTokens: 10, outputTokens: 10 },
+      });
+    }
+    throw new Error(`Unexpected request ${init.method ?? 'GET'} ${url}`);
+  });
+  return { state, fetcher };
+};
+
+const app = (fetcher) => {
+  const server = express();
+  server.use(express.json());
+  server.use((req, _res, next) => {
+    req.obaritoActor = actors[req.get('x-test-actor')];
+    next();
+  });
+  server.use('/', createInferenceRouter({ config, fetcher }));
+  return server;
+};
+
+const ask = (server, actor, content) =>
+  request(server)
+    .post('/v1/chat/completions')
+    .set('x-test-actor', actor)
+    .set('cookie', `obarito_session=${actors[actor].kind}`)
+    .set('accept-language', 'en-US')
+    .send({ model: config.gateway.modelId, messages: [{ role: 'user', content }] });
+
+const resultOf = (response) => {
+  const encoded = response.body.choices[0].message.content.match(
+    /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/,
+  )[1];
+  return JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+};
+
+describe('OBARITO Living Knowledge Network journey', () => {
+  it('publishes in conversation, is discovered by a guest with attribution and is credited', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+
+    const published = await ask(
+      server,
+      'amina',
+      'Publish: The Mirpur community clinic tests well water for arsenic free of charge on Saturdays.',
+    );
+    expect(published.status).toBe(200);
+    expect(resultOf(published).content).toContain('Published to the Living Knowledge Network');
+    expect(state.knowledgeCalls.map((call) => call.pathname)).toEqual([
+      '/v1/knowledge/entities',
+      '/v1/knowledge/intake/text',
+      '/v1/knowledge/revisions/revision-1/reviews',
+    ]);
+    for (const call of state.knowledgeCalls) {
+      expect(call.headers).toMatchObject({
+        authorization: `Bearer ${TOKEN}`,
+        'x-obarito-contributor-id': actors.amina.identityId,
+      });
+    }
+    expect(state.knowledgeCalls[0].body.label).toBe('The Mirpur community clinic');
+    expect(state.knowledgeCalls[1].body).toMatchObject({
+      predicate: 'Contributed by Amina',
+      attribution: 'Contributed to OBARITO by Amina',
+      rights: { redistribute: true, publicAuthorized: true },
+    });
+    expect(state.knowledgeCalls[2].body).toMatchObject({ decision: 'approve', audience: 'public' });
+
+    const answered = await ask(server, 'guest', 'Where can I test my well water for arsenic?');
+    expect(answered.status).toBe(200);
+    expect(state.searches.at(-1).body).toMatchObject({ scope: 'public', languages: [] });
+    expect(state.runs.at(-1).input.evidence).toEqual([
+      expect.objectContaining({ sourceId: 'source-1', revisionId: 'revision-1' }),
+    ]);
+    const result = resultOf(answered);
+    expect(result.content).toContain('arsenic free of charge');
+    expect(result.citations).toEqual([
+      expect.objectContaining({
+        label: 'The Mirpur community clinic',
+        publicationId: 'publication-1',
+        attribution: 'Contributed by Amina',
+      }),
+    ]);
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(state.utilization).toEqual([
+      expect.objectContaining({
+        resourceId: 'document-1',
+        revisionId: 'revision-1',
+        signalType: 'useful_outcome',
+        evidenceKind: 'completed_task',
+        ownerId: actors.amina.identityId,
+        eligible: true,
+      }),
+    ]);
+  });
+
+  it('asks guests to sign in before publishing and never reaches Knowledge', async () => {
+    const { state, fetcher } = network();
+    const response = await ask(app(fetcher), 'guest', 'Publish: my private notes about something');
+    expect(response.status).toBe(200);
+    expect(resultOf(response).content).toContain('sign in or create an account');
+    expect(state.knowledgeCalls).toEqual([]);
+  });
+
+  it('answers without knowledge when discovery is slow or unavailable', async () => {
+    const { state, fetcher } = network();
+    const failing = jest.fn((url, init) =>
+      url === `${PLATFORM}/v1/search`
+        ? Promise.reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }))
+        : fetcher(url, init),
+    );
+    const response = await ask(app(failing), 'guest', 'How do I renew a passport?');
+    expect(response.status).toBe(200);
+    expect(state.runs.at(-1).input.evidence).toEqual([]);
+    expect(state.runs.at(-1).requiresEvidence).toBe(false);
+  });
+});

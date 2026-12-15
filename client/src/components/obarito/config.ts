@@ -15,7 +15,16 @@ export type ExperienceConfig = {
     privacy: string;
     terms: string;
   };
+  auth?: {
+    guest: boolean;
+    password: boolean;
+    passkey: boolean;
+    oidc: { label: string; provider: 'google' | 'openid' } | null;
+  };
 };
+
+export const isGuest = (user?: unknown) =>
+  (user as { obaritoKind?: string } | null | undefined)?.obaritoKind === 'guest';
 
 export function experience(config?: TStartupConfig | null): ExperienceConfig | undefined {
   return (config as (TStartupConfig & { experience?: ExperienceConfig }) | undefined)?.experience;

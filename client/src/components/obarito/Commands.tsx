@@ -2,7 +2,7 @@ import { Button } from '@librechat/client';
 import { useChatFormContext } from '~/Providers';
 import { useLocalize } from '~/hooks';
 
-const commands = {
+export const commands = {
   register:
     '/obarito service register {"kind":"service","label":"","aliases":[],"language":"en","predicate":"description","value":"","attribution":"","rights":{"retrieve":true,"redistribute":false,"commercialize":false,"train":false,"publicAuthorized":false}}',
   discover: '/obarito service discover {"query":"","languages":["en"],"limit":10,"filters":{}}',

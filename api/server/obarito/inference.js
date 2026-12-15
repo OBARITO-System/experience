@@ -3,6 +3,14 @@ const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 const { COOKIE, sessionValue } = require('./session');
 const {
+  discoveryQuery,
+  historyOf,
+  intent,
+  languageOf,
+  personalContext,
+  runOperation,
+} = require('./operations');
+const {
   correctService,
   parseCommand,
   registerService,
@@ -53,7 +61,7 @@ const readRequest = (body, config) => {
       : config.gateway.maxOutputTokens;
   const text = [...messages].reverse().find((message) => message.role === 'user')?.content;
   if (!text) throw new Error('invalid request');
-  return { text, maxOutputTokens, stream: body.stream === true };
+  return { text, maxOutputTokens, stream: body.stream === true, history: historyOf(messages) };
 };
 
 const buildRun = ({ actor, config, request, language }) => {
@@ -73,7 +81,7 @@ const buildRun = ({ actor, config, request, language }) => {
     },
     locale: locale(language),
     input: {
-      text: request.text,
+      text: request.prompt ?? request.text,
       evidence: request.evidence ?? [],
     },
     requiresEvidence: (request.evidence?.length ?? 0) > 0,
@@ -451,6 +459,47 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       command = parseCommand(request.text);
     } catch (error) {
       return safeError(res, 400, error.code ?? 'INVALID_COMMAND');
+    }
+
+    const operation = command ? undefined : intent(request.text);
+    if (operation && operation.kind !== 'knowledge.discover') {
+      const session = sessionValue(req);
+      if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+      try {
+        const result = await runOperation({ operation, config, fetcher, session });
+        const output = directCompletion(result, request.stream);
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
+      } catch (error) {
+        return safeError(res, 503, error.code ?? 'PERSONAL_OPERATION_FAILED');
+      }
+    }
+    if (!command) {
+      const session = sessionValue(req);
+      if (operation?.kind === 'knowledge.discover' && session) {
+        try {
+          const searchItems = await searchService({
+            query: discoveryQuery(operation.query, languageOf(req.get('accept-language'))),
+            config,
+            fetcher,
+            session,
+          });
+          request.searchItems = searchItems;
+          request.evidence = evidenceFrom(searchItems);
+        } catch {
+          request.evidence = [];
+        }
+      }
+      if (session) {
+        const context = await personalContext({
+          config,
+          fetcher,
+          session,
+          history: request.history,
+        });
+        if (context) request.prompt = `${context}\n\nCurrent message:\n${request.text}`;
+      }
     }
 
     if (command?.kind === 'register') {

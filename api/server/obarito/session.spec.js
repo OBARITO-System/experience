@@ -49,6 +49,7 @@ describe('OBARITO Platform session', () => {
 
   it('accepts only the server session actor and strips client identity headers', () => {
     expect(parseActor(actor)).toEqual({
+      kind: 'passkey',
       identityId: actor.id,
       tenantId: actor.tenantId,
       accountId: actor.accountId,
@@ -138,18 +139,23 @@ describe('OBARITO Platform session', () => {
     );
   });
 
-  it('fails closed when Platform rejects or cannot validate the session', async () => {
+  it('continues unauthenticated and clears a session Platform rejects', async () => {
     const middleware = createSessionMiddleware({
       config,
       fetcher: jest.fn().mockResolvedValue({ ok: false, status: 401 }),
     });
     const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-    await middleware({ headers: { cookie: 'obarito_session=bad' } }, res, jest.fn());
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ code: 'PLATFORM_SESSION_REQUIRED' });
+    const res2 = { ...res, clearCookie: jest.fn() };
+    const next = jest.fn();
+    const req = { headers: { cookie: 'obarito_session=bad' } };
+    await middleware(req, res2, next);
+    expect(res2.clearCookie).toHaveBeenCalledWith('obarito_session', { path: '/' });
+    expect(next).toHaveBeenCalledWith();
+    expect(req.user).toBeUndefined();
+    expect(req.obaritoStaleSession).toBe(true);
   });
 
-  it('reports an inactive Platform identity as revocation before availability', async () => {
+  it('treats an inactive Platform identity as signed out', async () => {
     const middleware = createSessionMiddleware({
       config,
       fetcher: jest.fn().mockResolvedValue({
@@ -159,8 +165,10 @@ describe('OBARITO Platform session', () => {
       }),
     });
     const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-    await middleware({ headers: { cookie: 'obarito_session=revoked' } }, res, jest.fn());
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ code: 'PLATFORM_SESSION_REVOKED' });
+    const res2 = { ...res, clearCookie: jest.fn() };
+    const req = { headers: { cookie: 'obarito_session=revoked' } };
+    await middleware(req, res2, jest.fn());
+    expect(res2.clearCookie).toHaveBeenCalled();
+    expect(req.user).toBeUndefined();
   });
 });

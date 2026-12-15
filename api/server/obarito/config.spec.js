@@ -42,9 +42,24 @@ describe('OBARITO config', () => {
       'https://gateway.obarito.test/v1/models/obarito-primary',
     );
     expect(JSON.stringify(config.public)).not.toMatch(/gateway|secret|model/i);
-    expect(config.public.links.privacy).toBe('https://platform.obarito.test/privacy');
+    expect(config.public.links.privacy).toBe(
+      'https://experience.obarito.test/obarito/privacy.html',
+    );
+    expect(JSON.stringify(config.public.links)).not.toMatch(/platform\.obarito/);
+    expect(config.public.auth.oidc).toBeNull();
     expect(config.platform.meUrl).toBe('https://platform.obarito.test/v1/me');
     expect(config.knowledge.origin).toBe('https://knowledge.obarito.test');
+  });
+
+  it('publishes Google sign-in only from the configured issuer', () => {
+    const config = getExperienceConfig({
+      ...env,
+      OPENID_ISSUER: 'https://accounts.google.com',
+      OPENID_CLIENT_ID: 'client',
+    });
+    expect(config.public.auth.oidc).toEqual({ label: 'Continue with Google', provider: 'google' });
+    expect(config.oidc.redirectUri).toBe('https://experience.obarito.test/oauth/openid/callback');
+    expect(JSON.stringify(config.public)).not.toMatch(/client/);
   });
 
   it('forces a single non-privileged interface', () => {
@@ -89,7 +104,7 @@ describe('OBARITO config', () => {
       allowNameChange: false,
       allowEmailChange: false,
       customFooter: 'OBARITO',
-      helpAndFaqURL: 'https://platform.obarito.test/about',
+      helpAndFaqURL: 'https://briefing.redfortops.com/',
     });
   });
 

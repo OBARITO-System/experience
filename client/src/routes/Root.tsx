@@ -64,6 +64,8 @@ import useDrawerSwipe from '~/hooks/Nav/useDrawerSwipe';
 import ChatSettingsProvider from './ChatSettings';
 import { useHealthCheck } from '~/data-provider';
 import Settings from '~/components/Nav/Settings';
+import ObaritoBar from '~/components/obarito/Bar';
+import { experience } from '~/components/obarito/config';
 import { Banner } from '~/components/Banners';
 import ChatRecord from './Record';
 import store from '~/store';
@@ -238,13 +240,15 @@ function RootLayout() {
                   {/* The drawer stops being painted once it is closed and
                       settled, so it needs the same travel window the scrim and
                       the pane's `inert` read. */}
-                  <UnifiedSidebar
-                    isSliding={isSliding}
-                    switchToHistory={newChatSwitchToHistory}
-                    showLabels={effectiveShowLabels}
-                    presentation={effectivePresentation}
-                    configSettled={sidebarConfigSettled}
-                  />
+                  {!experience(config) && (
+                    <UnifiedSidebar
+                      isSliding={isSliding}
+                      switchToHistory={newChatSwitchToHistory}
+                      showLabels={effectiveShowLabels}
+                      presentation={effectivePresentation}
+                      configSettled={sidebarConfigSettled}
+                    />
+                  )}
                   <div
                     ref={paneRef}
                     data-testid="app-pane"
@@ -259,6 +263,7 @@ function RootLayout() {
                      *  too late and drops too early. */
                     inert={isSmallScreen && (sidebarExpanded || isSliding) ? '' : undefined}
                   >
+                    <ObaritoBar />
                     <MCPAppsPolicyProvider
                       startupConfig={config}
                       ready={isConfigReady && configError == null}

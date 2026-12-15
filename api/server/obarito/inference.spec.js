@@ -40,6 +40,7 @@ describe('OBARITO inference adapter', () => {
         config,
       ),
     ).toEqual({
+      history: '',
       text: 'hello',
       maxOutputTokens: 4096,
       stream: true,

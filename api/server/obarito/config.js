@@ -7,17 +7,44 @@ const DEFAULT_MAX_STREAM_BYTES = 2 * 1024 * 1024;
 const DEFAULT_PLATFORM_TIMEOUT_MS = 5000;
 const DEFAULT_SEARCH_PROJECTION_RETRIES = 8;
 const DEFAULT_SEARCH_PROJECTION_DELAY_MS = 500;
-const PLATFORM_PATHS = {
-  signIn: '/sign-in',
-  createAccount: '/create-account',
-  account: '/account',
-  voice: '/voice',
-  about: '/about',
-  contact: '/contact',
-  feedback: '/feedback',
-  report: '/report',
-  privacy: '/privacy',
-  terms: '/terms',
+const EXPERIENCE_PATHS = {
+  signIn: '/login',
+  createAccount: '/login?mode=create',
+  account: '/c/new',
+  voice: '/c/new',
+  privacy: '/obarito/privacy.html',
+  terms: '/obarito/terms.html',
+};
+const PUBLIC_LINKS = {
+  about: 'https://briefing.redfortops.com/',
+  contact: 'https://redfortops.com/contact',
+  feedback: 'https://redfortops.com/contact',
+  report: 'https://redfortops.com/contact',
+};
+
+const oidcSettings = (env, experienceOrigin) => {
+  const issuer = env.OPENID_ISSUER?.trim();
+  const clientId = env.OPENID_CLIENT_ID?.trim();
+  if (!issuer || !clientId) return { enabled: false };
+  let host = '';
+  try {
+    host = new URL(issuer).hostname;
+  } catch {
+    return { enabled: false };
+  }
+  const google = host === 'accounts.google.com';
+  return {
+    enabled: true,
+    label:
+      env.OPENID_BUTTON_LABEL?.trim() ||
+      (google ? 'Continue with Google' : 'Continue with single sign-on'),
+    provider: google ? 'google' : 'openid',
+    scope: env.OPENID_SCOPE?.trim() || 'openid profile email',
+    redirectUri: new URL(
+      env.OPENID_CALLBACK_URL?.trim() || '/oauth/openid/callback',
+      experienceOrigin,
+    ).href,
+  };
 };
 
 const trueValues = new Set(['1', 'true']);
@@ -127,9 +154,16 @@ const getExperienceConfig = (env = process.env) => {
   if (!/^sha256:[a-f0-9]{64}$/.test(modelDigest)) {
     throw new Error('Invalid OBARITO experience config: OBARITO_MODEL_DIGEST is invalid');
   }
-  const links = Object.fromEntries(
-    Object.entries(PLATFORM_PATHS).map(([key, path]) => [key, new URL(path, platformOrigin).href]),
-  );
+  const links = {
+    ...Object.fromEntries(
+      Object.entries(EXPERIENCE_PATHS).map(([key, path]) => [
+        key,
+        new URL(path, experienceOrigin).href,
+      ]),
+    ),
+    ...PUBLIC_LINKS,
+  };
+  const oidc = oidcSettings(env, experienceOrigin);
 
   return {
     gateway: {
@@ -184,6 +218,13 @@ const getExperienceConfig = (env = process.env) => {
       meUrl: new URL('/v1/me', platformOrigin).href,
       passkeyOptionsUrl: new URL('/v1/auth/passkeys/authenticate/options', platformOrigin).href,
       passkeyVerifyUrl: new URL('/v1/auth/passkeys/authenticate/verify', platformOrigin).href,
+      guestUrl: new URL('/v1/auth/guest', platformOrigin).href,
+      passwordLoginUrl: new URL('/v1/auth/password/login', platformOrigin).href,
+      passwordRegisterUrl: new URL('/v1/auth/password/register', platformOrigin).href,
+      oidcExchangeUrl: new URL('/v1/auth/oidc/exchange', platformOrigin).href,
+      consentsUrl: new URL('/v1/consents', platformOrigin).href,
+      memoryUrl: new URL('/v1/workspace/memory', platformOrigin).href,
+      searchUrl: new URL('/v1/search', platformOrigin).href,
       sessionsUrl: new URL('/v1/sessions', platformOrigin).href,
       grantsUrl: new URL('/v1/inference/grants', platformOrigin).href,
       timeoutMs: parseInteger(
@@ -218,10 +259,17 @@ const getExperienceConfig = (env = process.env) => {
         5000,
       ),
     },
+    oidc,
     public: {
       name: 'OBARITO',
       voiceEnabled: isTrue(env.OBARITO_VOICE_ENABLED),
       links,
+      auth: {
+        guest: true,
+        password: true,
+        passkey: true,
+        oidc: oidc.enabled ? { label: oidc.label, provider: oidc.provider } : null,
+      },
     },
   };
 };
@@ -229,12 +277,17 @@ const getExperienceConfig = (env = process.env) => {
 const restrictInterface = (value = {}, config) => ({
   ...value,
   logo: { ...value?.logo, url: '/obarito/mark.svg' },
+  customWelcome: config.public.name,
   landingHeading: 'greeting',
+  landingFooter: false,
+  memories: false,
+  temporaryChat: false,
+  bookmarks: false,
   modelSelect: false,
   parameters: false,
   presets: false,
   playground: true,
-  multiConvo: true,
+  multiConvo: false,
   agents: false,
   remoteAgents: false,
   mcpServers: {

@@ -1,8 +1,54 @@
 const express = require('express');
 const cookies = require('cookie');
+const { rateLimit } = require('express-rate-limit');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
-const { COOKIE } = require('./session');
+const { COOKIE, attachActor, resolveActor } = require('./session');
+
+const WEB_DEVICE = { name: 'OBARITO Web', platform: 'web' };
+const limiter = (limit, windowMs) =>
+  rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ code: 'TOO_MANY_ATTEMPTS' }),
+  });
+
+const cookieToken = (upstream) => {
+  const values =
+    typeof upstream.headers?.getSetCookie === 'function'
+      ? upstream.headers.getSetCookie()
+      : [upstream.headers?.get?.('set-cookie')].filter(Boolean);
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const [pair] = value.split(';');
+    const index = pair.indexOf('=');
+    if (index > 0 && pair.slice(0, index).trim() === COOKIE) {
+      const token = pair.slice(index + 1).trim();
+      if (/^[A-Za-z0-9._~-]{16,4096}$/.test(token)) return token;
+    }
+  }
+};
+
+const locale = (value) => {
+  const candidate = typeof value === 'string' ? value.split(',')[0]?.split(';')[0]?.trim() : '';
+  return candidate &&
+    /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(candidate) &&
+    candidate.length <= 35
+    ? candidate
+    : undefined;
+};
+
+const userPayload = (user, actor) => ({
+  id: user.id,
+  name: user.name,
+  username: user.username,
+  email: '',
+  provider: 'platform',
+  role: user.role,
+  obaritoKind: actor?.kind ?? user.obaritoKind,
+});
 
 const JSON_TYPE = 'application/json';
 
@@ -69,62 +115,70 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO Platform adapter requires config');
   const router = express.Router();
 
-  router.post(['/auth/passkey/login/options', '/auth/passkeys/login/options'], requireSameOrigin, async (_req, res) => {
-    let upstream;
-    try {
-      upstream = await fetcher(config.platform.passkeyOptionsUrl, {
-        method: 'POST',
-        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
-        body: '{}',
-        redirect: 'error',
-      });
-    } catch {
-      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
-    }
-    if (!upstream.ok) {
-      return problem(res, upstream.status === 429 ? 429 : 503, 'PLATFORM_AUTH_UNAVAILABLE');
-    }
-    let body;
-    try {
-      body = await upstream.json();
-    } catch {
-      return problem(res, 502, 'PLATFORM_AUTH_INVALID');
-    }
-    if (!body || !body.challengeId || !body.options) {
-      return problem(res, 502, 'PLATFORM_AUTH_INVALID');
-    }
-    copyCookie(upstream, res);
-    return res.status(200).json({ options: body.options, sessionId: body.challengeId });
-  });
+  router.post(
+    ['/auth/passkey/login/options', '/auth/passkeys/login/options'],
+    requireSameOrigin,
+    async (_req, res) => {
+      let upstream;
+      try {
+        upstream = await fetcher(config.platform.passkeyOptionsUrl, {
+          method: 'POST',
+          headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+          body: '{}',
+          redirect: 'error',
+        });
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      }
+      if (!upstream.ok) {
+        return problem(res, upstream.status === 429 ? 429 : 503, 'PLATFORM_AUTH_UNAVAILABLE');
+      }
+      let body;
+      try {
+        body = await upstream.json();
+      } catch {
+        return problem(res, 502, 'PLATFORM_AUTH_INVALID');
+      }
+      if (!body || !body.challengeId || !body.options) {
+        return problem(res, 502, 'PLATFORM_AUTH_INVALID');
+      }
+      copyCookie(upstream, res);
+      return res.status(200).json({ options: body.options, sessionId: body.challengeId });
+    },
+  );
 
-  router.post(['/auth/passkey/login/verify', '/auth/passkeys/login/verify'], requireSameOrigin, async (req, res) => {
-    const challengeId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
-    const response = req.body?.credential;
-    if (!challengeId || !response) {
-      return problem(res, 400, 'INVALID_PLATFORM_AUTH_REQUEST');
-    }
+  router.post(
+    ['/auth/passkey/login/verify', '/auth/passkeys/login/verify'],
+    requireSameOrigin,
+    async (req, res) => {
+      const challengeId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined;
+      const response = req.body?.credential;
+      if (!challengeId || !response) {
+        return problem(res, 400, 'INVALID_PLATFORM_AUTH_REQUEST');
+      }
 
-    let upstream;
-    try {
-      upstream = await fetcher(config.platform.passkeyVerifyUrl, {
-        method: 'POST',
-        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
-        body: JSON.stringify({
-          challengeId,
-          response,
-          device: { name: 'OBARITO Web', platform: 'web' },
-        }),
-        redirect: 'error',
-      });
-    } catch {
-      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
-    }
-    if (!upstream.ok) {
-      return problem(res, upstream.status === 401 ? 401 : 503, 'PLATFORM_AUTH_REJECTED');
-    }
-    copyCookie(upstream, res);
-    return res.status(200).json({});
-  });
+      let upstream;
+      try {
+        upstream = await fetcher(config.platform.passkeyVerifyUrl, {
+          method: 'POST',
+          headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+          body: JSON.stringify({
+            challengeId,
+            response,
+            device: { name: 'OBARITO Web', platform: 'web' },
+          }),
+          redirect: 'error',
+        });
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      }
+      if (!upstream.ok) {
+        return problem(res, upstream.status === 401 ? 401 : 503, 'PLATFORM_AUTH_REJECTED');
+      }
+      copyCookie(upstream, res);
+      return res.status(200).json({});
+    },
+  );
 
   router.post('/auth/logout', requireSameOrigin, async (req, res) => {
     const cookie = safeCookie(req);
@@ -146,19 +200,104 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     return res.status(204).end();
   });
 
-  router.post('/auth/refresh', requireJwtAuth, async (req, res) => {
-    const user = req.user;
-    return res.status(200).json({
-      token: 'platform-session',
-      user: {
-        id: user.id,
-        name: user.name,
-        username: user.username,
-        email: '',
-        provider: 'platform',
-        role: user.role,
-      },
+  const guestLimiter = limiter(30, 60 * 60 * 1000);
+  const credentialLimiter = limiter(20, 15 * 60 * 1000);
+
+  const createGuest = async (req, res) => {
+    let upstream;
+    try {
+      const language = locale(req.get('accept-language'));
+      upstream = await fetcher(config.platform.guestUrl, {
+        method: 'POST',
+        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+        body: JSON.stringify({ ...(language ? { locale: language } : {}), device: WEB_DEVICE }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(config.platform.timeoutMs),
+      });
+    } catch {
+      return;
+    }
+    const session = upstream.ok ? cookieToken(upstream) : undefined;
+    if (!session) return;
+    const resolved = await resolveActor({ session, config, fetcher });
+    if (!resolved.actor) return;
+    if (!(await attachActor(req, res, { actor: resolved.actor, session, config }))) return;
+    copyCookie(upstream, res);
+    return resolved.actor;
+  };
+
+  router.post('/auth/refresh', async (req, res, next) => {
+    if (req.user && req.authStrategy === 'platform' && req.obaritoActor) {
+      return res
+        .status(200)
+        .json({ token: 'platform-session', user: userPayload(req.user, req.obaritoActor) });
+    }
+    if (safeCookie(req) && !req.obaritoStaleSession) {
+      return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+    }
+    return guestLimiter(req, res, async () => {
+      try {
+        const actor = await createGuest(req, res);
+        if (!actor) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+        return res
+          .status(200)
+          .json({ token: 'platform-session', user: userPayload(req.user, actor) });
+      } catch (error) {
+        return next(error);
+      }
     });
+  });
+
+  const credentialRoute = (route, url, read) =>
+    router.post(route, requireSameOrigin, credentialLimiter, async (req, res) => {
+      const body = read(req.body ?? {});
+      if (!body) return problem(res, 400, 'INVALID_CREDENTIALS_REQUEST');
+      const cookie = req.obaritoActor?.kind === 'guest' ? safeCookie(req) : undefined;
+      let upstream;
+      try {
+        upstream = await fetcher(url, {
+          method: 'POST',
+          headers: {
+            accept: JSON_TYPE,
+            'content-type': JSON_TYPE,
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify({ ...body, device: WEB_DEVICE }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(config.platform.timeoutMs),
+        });
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      }
+      if (!upstream.ok) {
+        const status = [400, 401, 409, 429].includes(upstream.status) ? upstream.status : 503;
+        const codes = {
+          400: 'INVALID_CREDENTIALS_REQUEST',
+          401: 'INVALID_CREDENTIALS',
+          409: 'EMAIL_TAKEN',
+          429: 'TOO_MANY_ATTEMPTS',
+        };
+        return problem(res, status, codes[status] ?? 'PLATFORM_AUTH_UNAVAILABLE');
+      }
+      copyCookie(upstream, res);
+      return res.status(200).json({});
+    });
+
+  const field = (value, min, max) =>
+    typeof value === 'string' && value.length >= min && value.length <= max ? value : undefined;
+
+  credentialRoute('/auth/password/login', config.platform.passwordLoginUrl, (body) => {
+    const email = field(body.email, 3, 254);
+    const password = field(body.password, 1, 200);
+    return email && password ? { email: email.trim(), password } : undefined;
+  });
+
+  credentialRoute('/auth/password/register', config.platform.passwordRegisterUrl, (body) => {
+    const email = field(body.email, 3, 254);
+    const password = field(body.password, 10, 200);
+    const displayName = body.displayName ? field(body.displayName.trim?.(), 1, 200) : undefined;
+    if (!email || !password || (body.displayName && !displayName)) return;
+    return { email: email.trim(), password, ...(displayName ? { displayName } : {}) };
   });
 
   const proxy = (method, route, upstreamPath = route.replace('/platform', '')) => {
@@ -255,5 +394,7 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
 };
 
 module.exports = {
+  copyCookie,
   createPlatformRouter,
+  safeCookie,
 };

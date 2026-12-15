@@ -170,6 +170,7 @@ const { createInferenceRouter } = require('./obarito/inference');
 const { createPlatformRouter } = require('./obarito/platform');
 const { createSessionMiddleware } = require('./obarito/session');
 const { createKnowledgeRouter } = require('./obarito/knowledge');
+const { createOidcRouter } = require('./obarito/oidc');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
 configureFileConfigRegexEngine();
@@ -584,6 +585,7 @@ const startServer = async () => {
   /* Per-request capability cache — must be registered before any route that calls hasCapability */
   app.use(capabilityContextMiddleware);
   if (experience) {
+    app.use('/oauth', createOidcRouter({ config: experience }));
     app.use('/oauth', denyDirectOAuth);
   }
 

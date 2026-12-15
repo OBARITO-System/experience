@@ -28,6 +28,8 @@ import { preloadMessages, renderMessages } from './Messages/load';
 import ConversationStarters from './Input/ConversationStarters';
 import ProjectBadge from '~/components/Projects/ProjectBadge';
 import ObaritoComposer from '~/components/obarito/Composer';
+import useObaritoStartup from '~/components/obarito/useStartup';
+import { experience } from '~/components/obarito/config';
 import { OwnerTextProvider } from './Messages/PrivateText';
 import { TargetContext } from '~/Providers/TargetContext';
 import PlaygroundHost from './Playground/Host';
@@ -108,6 +110,8 @@ function ChatViewScreen({
   submission,
 }: ChatViewScreenProps) {
   const { messages, isLoading } = useChatSessionMessages(conversationId, index);
+  const { data: startup } = useObaritoStartup();
+  const minimal = experience(startup) != null;
   return (
     <ChatScreen
       index={index}
@@ -118,9 +122,9 @@ function ChatViewScreen({
       project={project}
       landingFooter={landingFooter}
       configuredFooter={configuredFooter}
-      renderHeader={({ parentConversationId, readOnly }) => (
-        <Header parentConversationId={parentConversationId} readOnly={readOnly} />
-      )}
+      renderHeader={({ parentConversationId, readOnly }) =>
+        minimal ? null : <Header parentConversationId={parentConversationId} readOnly={readOnly} />
+      }
       renderBadge={(projectId) => <ProjectBadge projectId={projectId} />}
       renderMessages={renderMessages}
       landing={<Landing centerFormOnLanding={centerFormOnLanding} />}

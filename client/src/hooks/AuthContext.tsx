@@ -66,6 +66,7 @@ import Retry from '~/components/Auth/Retry';
 import useLocalize from './useLocalize';
 import useTimeout from './useTimeout';
 import store from '~/store';
+import { isGuest } from '~/components/obarito/config';
 
 const AuthContext = (import.meta.hot?.data?.__AuthContext ??
   createContext<TAuthContext | undefined>(undefined)) as React.Context<TAuthContext | undefined>;
@@ -480,6 +481,11 @@ const AuthContextProvider = ({
             getPostLoginRedirect(new URLSearchParams(window.location.search)) ?? fallbackRedirect;
           if (redirect !== currentUrl && isInstallResume(redirect)) {
             window.location.replace(withBasePath(redirect));
+            return;
+          }
+          /** An OBARITO guest opening sign-in stays there; the guest session remains for later. */
+          if (isGuest(user) && isLoginRoute()) {
+            setIsAuthReady(true);
             return;
           }
           setUserContext({ user, token, isAuthenticated: true, redirect });

@@ -25,12 +25,17 @@ const config = {
     passkeyOptionsUrl: 'https://platform.obarito.test/v1/auth/passkeys/authenticate/options',
     passkeyVerifyUrl: 'https://platform.obarito.test/v1/auth/passkeys/authenticate/verify',
     sessionsUrl: 'https://platform.obarito.test/v1/sessions',
+    meUrl: 'https://platform.obarito.test/v1/me',
+    guestUrl: 'https://platform.obarito.test/v1/auth/guest',
+    passwordLoginUrl: 'https://platform.obarito.test/v1/auth/password/login',
+    passwordRegisterUrl: 'https://platform.obarito.test/v1/auth/password/register',
   },
 };
 
-const createApp = (fetcher) => {
+const createApp = (fetcher, before) => {
   const app = express();
   app.use(express.json());
+  if (before) app.use(before);
   app.use('/api', createPlatformRouter({ config, fetcher }));
   return app;
 };
@@ -100,11 +105,52 @@ describe('OBARITO Platform adapter', () => {
 
   it('returns a non-credential marker and safe user projection for cookie refresh', async () => {
     const fetcher = jest.fn();
-    const response = await request(createApp(fetcher)).post('/api/auth/refresh');
+    const response = await request(
+      createApp(fetcher, (req, _res, next) => {
+        req.authStrategy = 'platform';
+        req.obaritoActor = { kind: 'password' };
+        req.user = { id: 'user-1', name: 'Person', federatedTokens: { access_token: 'x' } };
+        next();
+      }),
+    ).post('/api/auth/refresh');
+    expect(response.body.user.obaritoKind).toBe('password');
     expect(response.status).toBe(200);
     expect(response.body.token).toBe('platform-session');
     expect(response.body.user.email).toBe('');
     expect(response.body.user).not.toHaveProperty('federatedTokens');
+  });
+
+  it('starts a guest session when refresh has no Platform session', async () => {
+    const fetcher = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 201,
+      headers: { getSetCookie: () => ['obarito_session=guest-token-0123456789; Path=/; HttpOnly'] },
+    });
+    fetcher.mockResolvedValueOnce({ ok: false, status: 503 });
+    const response = await request(createApp(fetcher)).post('/api/auth/refresh');
+    expect(fetcher.mock.calls[0][0]).toBe(config.platform.guestUrl);
+    expect(fetcher.mock.calls[1][0]).toBe(config.platform.meUrl);
+    expect(fetcher.mock.calls[1][1].headers.cookie).toBe('obarito_session=guest-token-0123456789');
+    expect(response.status).toBe(401);
+    expect(response.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('maps password sign-in results without exposing Platform detail', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({}) });
+    const rejected = await request(createApp(fetcher))
+      .post('/api/auth/password/login')
+      .send({ email: 'a@b.test', password: 'wrong-password' });
+    expect(rejected.status).toBe(401);
+    expect(rejected.body).toEqual({ code: 'INVALID_CREDENTIALS' });
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+      email: 'a@b.test',
+      password: 'wrong-password',
+      device: { name: 'OBARITO Web', platform: 'web' },
+    });
+    const invalid = await request(createApp(fetcher))
+      .post('/api/auth/password/register')
+      .send({ email: 'a@b.test', password: 'short' });
+    expect(invalid.status).toBe(400);
   });
 
   it('forwards implemented workspace routes with session, ETag and idempotency only', async () => {

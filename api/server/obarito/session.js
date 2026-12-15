@@ -22,6 +22,9 @@ const parseActor = (value) => {
   const status = text(value.status, 64);
   const version = value.version;
   const scopes = value.scopes;
+  const kind = ['guest', 'password', 'oidc', 'passkey'].includes(value.kind)
+    ? value.kind
+    : 'passkey';
   if (
     !identityId ||
     !tenantId ||
@@ -45,6 +48,7 @@ const parseActor = (value) => {
     status,
     version,
     scopes: [...new Set(scopes)],
+    kind,
   };
 };
 
@@ -99,6 +103,74 @@ const respond = (res, status, code) => {
   res.status(status).json({ code });
 };
 
+const resolveActor = async ({ session, config, fetcher }) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.platform.timeoutMs);
+  let upstream;
+  try {
+    upstream = await fetcher(config.platform.meUrl, {
+      headers: {
+        accept: 'application/json',
+        cookie: `${COOKIE}=${session}`,
+      },
+      redirect: 'error',
+      signal: controller.signal,
+    });
+  } catch {
+    return { status: 503, code: 'PLATFORM_UNAVAILABLE' };
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (upstream.status === 401 || upstream.status === 403) {
+    return { status: 401, code: 'PLATFORM_SESSION_REQUIRED', stale: true };
+  }
+  if (!upstream.ok) {
+    return { status: 503, code: 'PLATFORM_UNAVAILABLE' };
+  }
+
+  let body;
+  let actor;
+  try {
+    body = await upstream.json();
+    actor = parseActor(body);
+  } catch {
+    actor = undefined;
+  }
+  if (body?.status && body.status !== 'active') {
+    return { status: 401, code: 'PLATFORM_SESSION_REVOKED', stale: true };
+  }
+  if (!actor) {
+    return { status: 502, code: 'PLATFORM_IDENTITY_INVALID' };
+  }
+  return { actor };
+};
+
+const attachActor = (req, res, { actor, session, config }) =>
+  new Promise((resolve, reject) => {
+    req.obaritoActor = actor;
+    req.user = { id: actor.identityId, tenantId: actor.tenantId };
+    tenantContextMiddleware(req, res, (contextError) => {
+      if (contextError) return reject(contextError);
+      void resolveUser(actor, config.platform.origin)
+        .then((user) => {
+          if (!user) return resolve(false);
+          user.id = user._id.toString();
+          user.email = '';
+          user.openidId = actor.identityId;
+          user.obaritoKind = actor.kind;
+          user.federatedTokens = {
+            access_token: session,
+            expires_at: Math.floor(Date.now() / 1000) + 60,
+          };
+          req.user = user;
+          req.authStrategy = 'platform';
+          resolve(true);
+        })
+        .catch(reject);
+    });
+  });
+
 const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO session adapter requires config');
 
@@ -107,73 +179,36 @@ const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
     const session = sessionValue(req);
     if (!session) return next();
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), config.platform.timeoutMs);
-    let upstream;
+    const resolved = await resolveActor({ session, config, fetcher });
+    if (resolved.stale) {
+      // An expired or revoked session continues unauthenticated so sign-in and guest access work.
+      res.clearCookie(COOKIE, { path: '/' });
+      req.obaritoStaleSession = true;
+      return next();
+    }
+    if (!resolved.actor) {
+      return respond(res, resolved.status, resolved.code);
+    }
     try {
-      upstream = await fetcher(config.platform.meUrl, {
-        headers: {
-          accept: 'application/json',
-          cookie: `${COOKIE}=${session}`,
-        },
-        redirect: 'error',
-        signal: controller.signal,
+      const attached = await attachActor(req, res, {
+        actor: resolved.actor,
+        session,
+        config,
       });
-    } catch {
-      return respond(res, 503, 'PLATFORM_UNAVAILABLE');
-    } finally {
-      clearTimeout(timeout);
+      if (!attached) return respond(res, 503, 'EXPERIENCE_IDENTITY_UNAVAILABLE');
+      return next();
+    } catch (error) {
+      return next(error);
     }
-
-    if (upstream.status === 401 || upstream.status === 403) {
-      return respond(res, 401, 'PLATFORM_SESSION_REQUIRED');
-    }
-    if (!upstream.ok) {
-      return respond(res, 503, 'PLATFORM_UNAVAILABLE');
-    }
-
-    let body;
-    let actor;
-    try {
-      body = await upstream.json();
-      actor = parseActor(body);
-    } catch {
-      actor = undefined;
-    }
-    if (body?.status && body.status !== 'active') {
-      return respond(res, 401, 'PLATFORM_SESSION_REVOKED');
-    }
-    if (!actor) {
-      return respond(res, 502, 'PLATFORM_IDENTITY_INVALID');
-    }
-
-    req.obaritoActor = actor;
-    req.user = { id: actor.identityId, tenantId: actor.tenantId };
-    return tenantContextMiddleware(req, res, (contextError) => {
-      if (contextError) return next(contextError);
-      void resolveUser(actor, config.platform.origin)
-        .then((user) => {
-          if (!user) return respond(res, 503, 'EXPERIENCE_IDENTITY_UNAVAILABLE');
-          user.id = user._id.toString();
-          user.email = '';
-          user.openidId = actor.identityId;
-          user.federatedTokens = {
-            access_token: session,
-            expires_at: Math.floor(Date.now() / 1000) + 60,
-          };
-          req.user = user;
-          req.authStrategy = 'platform';
-          next();
-        })
-        .catch(next);
-    });
   };
 };
 
 module.exports = {
   COOKIE,
+  attachActor,
   createSessionMiddleware,
   parseActor,
+  resolveActor,
   sessionValue,
   stripIdentityHeaders,
 };

@@ -70,7 +70,7 @@ describe('OBARITO config', () => {
         config,
       ),
     ).toMatchObject({
-      logo: { url: '/obarito/mark.svg' },
+      logo: { url: '/obarito/logo.svg' },
       modelSelect: false,
       parameters: false,
       agents: false,

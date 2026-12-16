@@ -119,15 +119,55 @@ const useSpeechToTextExternal = (
     }
   }, []);
 
-  const getMicrophonePermission = async () => {
+  const microphoneErrorKey = (error: unknown) => {
+    const name =
+      typeof error === 'object' && error !== null && 'name' in error ? String(error.name) : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'com_obarito_voice_permission';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'com_obarito_voice_device_missing';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'com_obarito_voice_device_busy';
+    }
+    if (name === 'SecurityError') {
+      return 'com_obarito_voice_policy_blocked';
+    }
+    return 'com_obarito_voice_capture_failed';
+  };
+
+  const getMicrophonePermission = async (): Promise<boolean> => {
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      showToast({ message: localize('com_obarito_voice_requires_https'), status: 'error' });
+      return false;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      showToast({ message: localize('com_obarito_voice_not_supported'), status: 'error' });
+      return false;
+    }
+    const policyDocument = document as Document & {
+      permissionsPolicy?: { allowsFeature: (feature: string) => boolean };
+      featurePolicy?: { allowsFeature: (feature: string) => boolean };
+    };
+    const microphonePolicy = policyDocument.permissionsPolicy ?? policyDocument.featurePolicy;
+    if (microphonePolicy?.allowsFeature('microphone') === false) {
+      showToast({ message: localize('com_obarito_voice_policy_blocked'), status: 'error' });
+      return false;
+    }
     try {
       const streamData = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: false,
       });
       audioStream.current = streamData ?? null;
-    } catch {
+      return audioStream.current != null;
+    } catch (error) {
       audioStream.current = null;
+      if (isMountedRef.current && wantedRef.current) {
+        showToast({ message: localize(microphoneErrorKey(error)), status: 'error' });
+      }
+      return false;
     }
   };
 
@@ -268,11 +308,11 @@ const useSpeechToTextExternal = (
 
     if (!audioStream.current) {
       startingRef.current = true;
-      await getMicrophonePermission();
+      const granted = await getMicrophonePermission();
       startingRef.current = false;
       /* Abandoned while the browser was asking: the composer left, or the take
          was dropped. The capture it granted has no owner to release it. */
-      if (!isMountedRef.current || !wantedRef.current) {
+      if (!granted || !isMountedRef.current || !wantedRef.current) {
         releaseCapture();
         return;
       }
@@ -307,8 +347,6 @@ const useSpeechToTextExternal = (
         logger.error('Failed to start recording:', error);
         showToast({ message: localize('com_ui_speech_recording_start_error'), status: 'error' });
       }
-    } else {
-      showToast({ message: localize('com_ui_microphone_unavailable'), status: 'error' });
     }
   };
 

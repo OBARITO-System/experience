@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { ObaritoResult } from './result';
 import MarkdownLite from '~/components/Chat/Messages/Content/MarkdownLite';
 import { parseResult } from './result';
@@ -16,6 +17,30 @@ function Scalar({ value }: { value: unknown }) {
     return <>{String(value)}</>;
   }
   return <pre className="break-words whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>;
+}
+
+function ListItem({ value }: { value: unknown }) {
+  if (
+    value != null &&
+    typeof value === 'object' &&
+    'type' in value &&
+    value.type === 'conversation' &&
+    'conversationId' in value &&
+    typeof value.conversationId === 'string' &&
+    /^[a-f0-9]{24}$/i.test(value.conversationId) &&
+    'title' in value &&
+    typeof value.title === 'string'
+  ) {
+    return (
+      <Link
+        to={`/c/${value.conversationId}`}
+        className="text-accent-primary hover:text-accent-primary-hover underline-offset-4 hover:underline"
+      >
+        {value.title}
+      </Link>
+    );
+  }
+  return <Scalar value={value} />;
 }
 
 function Table({ content }: { content: ObaritoResult['content'] }) {
@@ -64,7 +89,7 @@ function Content({ result }: { result: ObaritoResult }) {
       <ul className="list-disc space-y-1 ps-5">
         {(result.content as unknown[]).map((value, index) => (
           <li key={index}>
-            <Scalar value={value} />
+            <ListItem value={value} />
           </li>
         ))}
       </ul>

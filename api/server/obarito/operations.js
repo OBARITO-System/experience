@@ -14,12 +14,124 @@ const FORGET_MEMORY =
   /^(?:please\s+)?forget (?:everything|all(?: of)? (?:my |your )?memor(?:y|ies))(?: about me)?\s*[.!]*$/i;
 const DISCOVER =
   /^(?:please\s+)?(?:find|search(?:\s+for)?|discover|look up|show me)\s+(?:(?:published|public|shared)\s+)?(?:knowledge|information|services?|sources?)\s+(?:about|on|for|regarding)\s+([\s\S]{2,500}?)\s*[?.!]*$/i;
+const HISTORY =
+  /^(?:please\s+)?(?:(?:find|search(?:\s+for)?|show|list|open|reopen|retrieve|bring up|go back to)\s+(?:me\s+)?(?:(?:my|the)\s+)?(?:(?:previous|past|older|old|earlier|recent|last)\s+)?(?:conversation|chat)s?(?:\s+(?:about|on|with|for|matching|mentioning)\s+([\s\S]{2,400}))?|(?:do you remember|remember)\s+(?:our|the|my)\s+(?:conversation|chat)(?:\s+(?:about|on)\s+([\s\S]{2,400}))?)\s*[?.!]*$/i;
+const THEME_PREFERENCE =
+  /^(?:please\s+)?(?:set|change|switch)\s+(?:my\s+)?(?:interface\s+)?(?:theme|appearance)\s+to\s+(light|dark|system|automatic)(?:\s+mode)?\s*[.!?]*$/i;
+const THEME_MODE =
+  /^(?:please\s+)?(?:switch\s+to|turn\s+on|enable|use)\s+(light|dark)\s+mode\s*[.!?]*$/i;
+const TEXT_SIZE =
+  /^(?:please\s+)?(?:set|change)\s+(?:my\s+)?(?:text\s+size|font\s+size|interface\s+scale)\s+to\s+(\d{2,3})%?\s*[.!?]*$/i;
+const LANGUAGE_PREFERENCE =
+  /^(?:please\s+)?(?:set|change|switch)\s+(?:my\s+)?(?:interface\s+)?(?:language|locale)\s+(?:to|as)\s+([\p{L}\p{N}-]{2,35}(?:\s+[\p{L}\p{N}-]{2,35})?)\s*[.!?]*$/iu;
+const LARGER_TEXT =
+  /^(?:please\s+)?(?:make|set)\s+(?:the\s+)?(?:text|interface)\s+(?:bigger|larger)\s*[.!?]*$/i;
+const SMALLER_TEXT =
+  /^(?:please\s+)?(?:make|set)\s+(?:the\s+)?(?:text|interface)\s+smaller\s*[.!?]*$/i;
+const RESET_TEXT_SIZE =
+  /^(?:please\s+)?(?:reset|restore)\s+(?:the\s+)?(?:text\s+size|font\s+size|interface\s+scale)\s*[.!?]*$/i;
 const ECONOMY =
   /^(?:please\s+)?(?:(?:show|open|check|view|what(?:'s| is| are))(?:\s+me)?\s+)?(?:my\s+)?(?:knowledge economy|contributor (?:ledger|earnings|balance)|(?:contribution|knowledge) (?:earnings|rewards)|earnings)(?:\s+(?:summary|status|balance))?\s*[?.!]*$/i;
 const PUBLISH =
   /^(?:please\s+)?(?:publish|contribute|share (?:this |that )?(?:publicly|with everyone|with the (?:knowledge )?network)|add (?:this |that )?to the (?:living )?knowledge network)(?:\s+(?:this|that|the following))?(?:\s+knowledge)?(?:\s+that)?\s*[:,-]?\s+([\s\S]{10,2000})$/i;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
+const preferenceLocale = (value) => {
+  const key = value.trim().toLowerCase().replace(/_/g, '-');
+  const codes = [
+    'ar',
+    'bo',
+    'bs',
+    'ca',
+    'cs',
+    'da',
+    'de',
+    'en',
+    'es',
+    'et',
+    'fa',
+    'fi',
+    'fr',
+    'he',
+    'hi',
+    'hu',
+    'hy',
+    'id',
+    'is',
+    'it',
+    'ja',
+    'ka',
+    'ko',
+    'lt',
+    'lv',
+    'mr',
+    'nb',
+    'nl',
+    'nn',
+    'pl',
+    'pt-BR',
+    'pt-PT',
+    'ru',
+    'sk',
+    'sl',
+    'sv',
+    'ta',
+    'th',
+    'tr',
+    'ug',
+    'uk',
+    'vi',
+    'zh-Hans',
+    'zh-Hant',
+  ];
+  const canonical = codes.find((code) => code.toLowerCase() === key);
+  if (canonical) return canonical;
+  const names = {
+    arabic: 'ar',
+    bosnian: 'bs',
+    catalan: 'ca',
+    chinese: 'zh-Hans',
+    'simplified chinese': 'zh-Hans',
+    'traditional chinese': 'zh-Hant',
+    czech: 'cs',
+    danish: 'da',
+    dutch: 'nl',
+    english: 'en',
+    estonian: 'et',
+    finnish: 'fi',
+    french: 'fr',
+    german: 'de',
+    hebrew: 'he',
+    hindi: 'hi',
+    hungarian: 'hu',
+    icelandic: 'is',
+    indonesian: 'id',
+    italian: 'it',
+    japanese: 'ja',
+    korean: 'ko',
+    lithuanian: 'lt',
+    latvian: 'lv',
+    marathi: 'mr',
+    norwegian: 'nb',
+    polish: 'pl',
+    portuguese: 'pt-PT',
+    'brazilian portuguese': 'pt-BR',
+    russian: 'ru',
+    slovak: 'sk',
+    slovenian: 'sl',
+    spanish: 'es',
+    swedish: 'sv',
+    tamil: 'ta',
+    thai: 'th',
+    turkish: 'tr',
+    ukrainian: 'uk',
+    vietnamese: 'vi',
+    tibetan: 'bo',
+    uyghur: 'ug',
+  };
+  return names[key];
+};
 
 /** A short, readable topic for a contribution: its subject, else its opening words. */
 const topicOf = (content) => {
@@ -40,6 +152,8 @@ const intent = (value) => {
   let match = input.match(LIST_MEMORY);
   if (match) return { kind: 'memory.list' };
   if (ECONOMY.test(input)) return { kind: 'economy.summary' };
+  match = input.match(HISTORY);
+  if (match) return { kind: 'conversation.search', query: text(match[1] ?? match[2]) || undefined };
   match = input.match(PUBLISH);
   if (match) {
     const content = text(match[1]);
@@ -57,6 +171,32 @@ const intent = (value) => {
         ? 'preference'
         : 'fact',
     };
+  }
+  match = input.match(THEME_PREFERENCE) ?? input.match(THEME_MODE);
+  if (match) {
+    const theme = match[1].toLowerCase() === 'automatic' ? 'system' : match[1].toLowerCase();
+    return { kind: 'interface.preference', changes: { theme } };
+  }
+  match = input.match(TEXT_SIZE);
+  if (match && Number(match[1]) >= 50 && Number(match[1]) <= 150) {
+    return { kind: 'interface.preference', changes: { uiScale: Number(match[1]) / 100 } };
+  }
+  if (LARGER_TEXT.test(input)) {
+    return { kind: 'interface.preference', changes: { scaleDelta: 0.1 } };
+  }
+  if (SMALLER_TEXT.test(input)) {
+    return { kind: 'interface.preference', changes: { scaleDelta: -0.1 } };
+  }
+  if (RESET_TEXT_SIZE.test(input)) {
+    return { kind: 'interface.preference', changes: { uiScale: 1 } };
+  }
+  match = input.match(LANGUAGE_PREFERENCE);
+  if (match) {
+    const requested = text(match[1]);
+    const locale = preferenceLocale(requested);
+    return locale
+      ? { kind: 'interface.preference', changes: { locale } }
+      : { kind: 'interface.preference.unsupported', requested };
   }
   match = input.match(DISCOVER);
   if (match) return { kind: 'knowledge.discover', query: text(match[1]) };
@@ -150,9 +290,71 @@ const economySummary = async ({ config, fetcher, session }) => {
 };
 
 /** Executes an explicitly requested personal operation and returns a typed result. */
-const runOperation = async ({ operation, config, fetcher, session }) => {
+const runOperation = async ({ operation, config, fetcher, session, userId }) => {
   if (operation.kind === 'economy.summary') {
     return result('table', await economySummary({ config, fetcher, session }));
+  }
+  if (operation.kind === 'conversation.search') {
+    if (!userId) {
+      throw Object.assign(new Error('Conversation owner unavailable'), {
+        code: 'CONVERSATION_OWNER_UNAVAILABLE',
+      });
+    }
+    const { getConvosByCursor } = require('~/models');
+    const search = text(operation.query);
+    const pages = await Promise.all(
+      [false, true].map((isArchived) =>
+        getConvosByCursor(userId, {
+          limit: 5,
+          isArchived,
+          ...(search ? { search } : {}),
+        }),
+      ),
+    );
+    const unique = new Map();
+    for (const conversation of pages.flatMap((page) => page.conversations ?? [])) {
+      const id = text(conversation.conversationId);
+      if (!/^[a-f0-9]{24}$/i.test(id) || unique.has(id)) continue;
+      unique.set(id, conversation);
+    }
+    const conversations = [...unique.values()]
+      .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+      .slice(0, 10)
+      .map((conversation) => ({
+        type: 'conversation',
+        conversationId: conversation.conversationId,
+        title: text(conversation.title).slice(0, 200) || 'Untitled conversation',
+      }));
+    if (conversations.length === 0) {
+      return result(
+        'text',
+        search
+          ? `I couldn't find a previous conversation about "${search}".`
+          : 'I could not find any previous conversations in this account.',
+      );
+    }
+    return result('list', conversations);
+  }
+  if (operation.kind === 'interface.preference') {
+    const changes = operation.changes ?? {};
+    const descriptions = [];
+    if (changes.theme) descriptions.push(`the theme to ${changes.theme}`);
+    if (changes.uiScale != null)
+      descriptions.push(`the text size to ${Math.round(changes.uiScale * 100)}%`);
+    if (changes.scaleDelta === 0.1) descriptions.push('the text size larger');
+    if (changes.scaleDelta === -0.1) descriptions.push('the text size smaller');
+    if (changes.locale) descriptions.push(`the interface language to ${changes.locale}`);
+    const response = result('text', `Done. I changed ${descriptions.join(' and ')}.`);
+    response.actions = [
+      { capability: 'interface.preference', version: 1, pendingApproval: false, metadata: changes },
+    ];
+    return response;
+  }
+  if (operation.kind === 'interface.preference.unsupported') {
+    return result(
+      'text',
+      `The interface does not currently support ${operation.requested} as a display language.`,
+    );
   }
   if (operation.kind === 'memory.save') {
     const consent = await platformCall({

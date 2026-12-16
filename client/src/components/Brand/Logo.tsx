@@ -5,7 +5,7 @@ import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
 /** Served with the app; shown when no logo is configured or the configured one fails to load. */
-export const DEFAULT_LOGO = 'assets/logo.svg';
+export const DEFAULT_LOGO = '/obarito/logo.svg';
 
 type LogoProps = {
   className?: string;
@@ -31,7 +31,7 @@ export default function Logo({ className, alt, titleFallback = false }: LogoProp
   const dark = useAuthImage(logo?.darkUrl);
   const bundled = useAuthImage(DEFAULT_LOGO);
 
-  const title = config?.appTitle?.trim() || 'LibreChat';
+  const title = config?.appTitle?.trim() || 'OBARITO';
   const label = alt ?? localize('com_ui_logo', { 0: title });
   const [baseId, base] = light.showImage
     ? (['light', light] as const)

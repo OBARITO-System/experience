@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
-  <title id="title">OBARITO</title>
-  <path fill="#0f766e" d="M256 40C137 40 40 137 40 256s97 216 216 216 216-97 216-216S375 40 256 40Zm0 72a144 144 0 1 1 0 288 144 144 0 0 1 0-288Z"/>
-  <path fill="#14b8a6" d="M256 160a96 96 0 1 0 0 192c29 0 55-13 73-33l-61-37a26 26 0 1 1-26-26l37-61a96 96 0 0 0-23-35Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" role="img" aria-label="Obarito"><defs><linearGradient id="orbit" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0" stop-color="#8C0053"/><stop offset=".38" stop-color="#EF2182"/><stop offset=".65" stop-color="#FF6484"/><stop offset="1" stop-color="#FFC078"/></linearGradient><linearGradient id="pulse" x1="0%" y1="100%" x2="100%" y2="0%"><stop stop-color="#D50A69"/><stop offset=".52" stop-color="#FF355C"/><stop offset="1" stop-color="#FF9366"/></linearGradient></defs><g fill="none" stroke="url(#orbit)"><circle cx="320" cy="320" r="287" stroke-width="20"/><circle cx="320" cy="320" r="233" stroke-width="12"/><circle cx="320" cy="320" r="180" stroke-width="9"/><circle cx="320" cy="320" r="128" stroke-width="8"/></g><circle cx="320" cy="320" r="78" fill="url(#pulse)"/></svg>

@@ -283,7 +283,7 @@ const getExperienceConfig = (env = process.env) => {
 
 const restrictInterface = (value = {}, config) => ({
   ...value,
-  logo: { ...value?.logo, url: '/obarito/mark.svg' },
+  logo: { ...value?.logo, url: '/obarito/logo.svg' },
   customWelcome: config.public.name,
   landingHeading: 'greeting',
   landingFooter: false,

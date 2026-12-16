@@ -1,0 +1,25 @@
+html:not(.dark) {
+  --accent-primary: var(--obarito-warm-red) !important;
+  --accent-primary-hover: var(--obarito-burgundy) !important;
+  --link: var(--obarito-burgundy) !important;
+  --link-hover: var(--obarito-warm-red) !important;
+  --link-visited: var(--obarito-burgundy) !important;
+  --surface-submit: var(--obarito-warm-red) !important;
+  --surface-submit-hover: var(--obarito-burgundy) !important;
+  --button-primary: var(--obarito-warm-red) !important;
+  --button-primary-hover: var(--obarito-burgundy) !important;
+  --ring-primary: var(--obarito-pink) !important;
+}
+
+html.dark {
+  --accent-primary: var(--obarito-blush) !important;
+  --accent-primary-hover: var(--obarito-salmon) !important;
+  --link: var(--obarito-salmon) !important;
+  --link-hover: var(--obarito-blush) !important;
+  --link-visited: var(--obarito-magenta) !important;
+  --surface-submit: var(--obarito-pink) !important;
+  --surface-submit-hover: var(--obarito-coral) !important;
+  --button-primary: var(--obarito-pink) !important;
+  --button-primary-hover: var(--obarito-coral) !important;
+  --ring-primary: var(--obarito-blush) !important;
+}

@@ -460,7 +460,7 @@ describe('useSpeechToTextExternal', () => {
     ]);
   });
 
-  it('reports a refused microphone in the UI language', async () => {
+  it('explains when microphone permission is denied', async () => {
     mockGetUserMedia.mockImplementation(() =>
       Promise.reject(new DOMException('Permission denied', 'NotAllowedError')),
     );
@@ -470,8 +470,43 @@ describe('useSpeechToTextExternal', () => {
 
     expect(result.current.isListening).toBe(false);
     expect(toastsShown()).toEqual([
-      { message: textOf('com_ui_microphone_unavailable'), status: 'error' },
+      { message: textOf('com_obarito_voice_permission'), status: 'error' },
     ]);
+  });
+
+  it('requires HTTPS before requesting microphone access', async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false });
+    try {
+      const { result } = setup();
+      await start(result.current.externalStartRecording);
+      expect(mockGetUserMedia).not.toHaveBeenCalled();
+      expect(toastsShown()).toEqual([
+        { message: textOf('com_obarito_voice_requires_https'), status: 'error' },
+      ]);
+    } finally {
+      if (original) Object.defineProperty(window, 'isSecureContext', original);
+      else Reflect.deleteProperty(window, 'isSecureContext');
+    }
+  });
+
+  it('reports a microphone blocked by the page policy without opening capture', async () => {
+    const original = Object.getOwnPropertyDescriptor(document, 'permissionsPolicy');
+    Object.defineProperty(document, 'permissionsPolicy', {
+      configurable: true,
+      value: { allowsFeature: () => false },
+    });
+    try {
+      const { result } = setup();
+      await start(result.current.externalStartRecording);
+      expect(mockGetUserMedia).not.toHaveBeenCalled();
+      expect(toastsShown()).toEqual([
+        { message: textOf('com_obarito_voice_policy_blocked'), status: 'error' },
+      ]);
+    } finally {
+      if (original) Object.defineProperty(document, 'permissionsPolicy', original);
+      else Reflect.deleteProperty(document, 'permissionsPolicy');
+    }
   });
 
   it('localizes the start and stop refusals', async () => {
@@ -509,7 +544,7 @@ describe('useSpeechToTextExternal', () => {
 
     expect(translationDe).toHaveProperty('com_ui_microphone_unavailable');
     expect(toastsShown()).toEqual([
-      { message: textOf('com_ui_microphone_unavailable', 'de'), status: 'error' },
+      { message: textOf('com_obarito_voice_permission', 'de'), status: 'error' },
       { message: textOf('com_ui_speech_transcription_failed', 'de'), status: 'error' },
     ]);
   });

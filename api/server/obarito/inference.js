@@ -548,7 +548,13 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       const session = sessionValue(req);
       if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
       try {
-        const result = await runOperation({ operation, config, fetcher, session });
+        const result = await runOperation({
+          operation,
+          config,
+          fetcher,
+          session,
+          userId: req.user?.id,
+        });
         const output = directCompletion(result, request.stream);
         if (!request.stream) return res.status(200).json(output);
         res.status(200).type(SSE_TYPE);

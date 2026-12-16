@@ -1,7 +1,7 @@
 import React, { memo, useRef, useMemo, useState, useCallback } from 'react';
 import * as Ariakit from '@ariakit/react';
-import { Mic, Check, Square, ChevronDown } from 'lucide-react';
 import { ComposerTool as Tool } from '@librechat/chat/components';
+import { Mic, MicOff, Check, Square, ChevronDown } from 'lucide-react';
 import { useElementSize, useElementSizeSelect } from '@librechat/chat/react';
 import { IconButton, TooltipAnchor, SendIcon, useMenuEscape } from '@librechat/client';
 import type { TConversation, EModelEndpoint, EndpointFileConfig } from 'librechat-data-provider';
@@ -9,10 +9,13 @@ import type { PaletteEntry, PaletteMode } from '~/hooks/Input/usePaletteEntries'
 import type { Dictation } from '~/hooks/Input/useDictation';
 import type { ExtendedFile, FileSetter } from '~/common';
 import { SERVERS_KEY, ServersChip, ServersCatalog, useServersEntry } from './Servers';
+import useVoiceActivation from '~/components/obarito/useVoiceActivation';
 import usePaletteEntries from '~/hooks/Input/usePaletteEntries';
 import MCPConfigDialog from '~/components/MCP/MCPConfigDialog';
 import useToolFavorites from '~/hooks/Input/useToolFavorites';
 import useChipPacking from '~/hooks/Input/useChipPacking';
+import { experience } from '~/components/obarito/config';
+import { useGetStartupConfig } from '~/data-provider';
 import { useBadgeRowContext } from '~/Providers';
 import TokenUsage from '../TokenUsage';
 import { useLocalize } from '~/hooks';
@@ -260,6 +263,9 @@ function Bar({
   dictation,
 }: BarProps) {
   const localize = useLocalize();
+  const { data: startupConfig } = useGetStartupConfig();
+  const voiceEnabled = experience(startupConfig)?.voiceEnabled === true;
+  const voice = useVoiceActivation(voiceEnabled);
   const context = useBadgeRowContext();
   /* Latched on the palette's first open and never released: the skills catalog
      is only walked for composers whose palette was actually used, and closing
@@ -526,7 +532,14 @@ function Bar({
           {showSpeech && (
             <RoundButton
               label={dictating ? localize('com_ui_stop') : localize('com_ui_use_micrphone')}
-              onClick={dictating ? dictation.stopToComposer : dictation.start}
+              onClick={
+                dictating
+                  ? dictation.stopToComposer
+                  : () => {
+                      voice.stop();
+                      dictation.start();
+                    }
+              }
               unavailable={dictating ? null : dictation.unavailable}
               /* Once the take is handed to the transcriber there is nothing left
                  to stop, and pressing either of these again would only rewrite
@@ -544,6 +557,36 @@ function Bar({
                 <Mic className="size-5" aria-hidden="true" />
               )}
             </RoundButton>
+          )}
+          {voiceEnabled && (
+            <>
+              <RoundButton
+                label={localize(
+                  voice.active ? 'com_obarito_voice_turn_off' : 'com_obarito_voice_turn_on',
+                )}
+                onClick={voice.toggle}
+                disabled={!voice.active && (dictating || isSubmitting)}
+              >
+                {voice.active ? (
+                  <MicOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <Mic className="size-4" aria-hidden="true" />
+                )}
+              </RoundButton>
+              {voice.state !== 'off' && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="text-text-secondary max-w-32 truncate text-xs"
+                >
+                  {localize(
+                    voice.state === 'secure-context'
+                      ? 'com_obarito_voice_requires_https'
+                      : `com_obarito_voice_${voice.state}`,
+                  )}
+                </span>
+              )}
+            </>
           )}
           {dictating ? (
             <RoundButton

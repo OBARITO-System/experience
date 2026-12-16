@@ -1,4 +1,6 @@
 const { historyOf, intent, runOperation } = require('./operations');
+jest.mock('~/models', () => ({ getConvosByCursor: jest.fn() }));
+const { getConvosByCursor } = require('~/models');
 
 const config = {
   platform: {
@@ -23,8 +25,110 @@ describe('OBARITO conversational operations', () => {
       kind: 'knowledge.discover',
       query: 'water quality',
     });
+    expect(intent('Find my previous conversation about water quality')).toEqual({
+      kind: 'conversation.search',
+      query: 'water quality',
+    });
+    expect(intent('Show my previous conversations')).toEqual({
+      kind: 'conversation.search',
+      query: undefined,
+    });
+    expect(intent('Switch to dark mode')).toEqual({
+      kind: 'interface.preference',
+      changes: { theme: 'dark' },
+    });
+    expect(intent('Make the text bigger')).toEqual({
+      kind: 'interface.preference',
+      changes: { scaleDelta: 0.1 },
+    });
+    expect(intent('Change my interface language to French')).toEqual({
+      kind: 'interface.preference',
+      changes: { locale: 'fr' },
+    });
+    expect(intent('Change my interface language to Brazilian Portuguese')).toEqual({
+      kind: 'interface.preference',
+      changes: { locale: 'pt-BR' },
+    });
+    expect(intent('Change my interface language to zh-hant')).toEqual({
+      kind: 'interface.preference',
+      changes: { locale: 'zh-Hant' },
+    });
     expect(intent('How do I remember names better?')).toBeUndefined();
     expect(intent('/obarito service discover {}')).toBeUndefined();
+  });
+
+  it('searches and reopens only the current user’s conversations', async () => {
+    getConvosByCursor
+      .mockResolvedValueOnce({
+        conversations: [
+          {
+            conversationId: '65a000000000000000000001',
+            title: 'Water quality in Dhaka',
+            updatedAt: '2026-12-15T10:00:00.000Z',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        conversations: [
+          {
+            conversationId: '65a000000000000000000002',
+            title: 'Older water quality notes',
+            updatedAt: '2026-12-14T10:00:00.000Z',
+          },
+        ],
+      });
+
+    const operation = await runOperation({
+      operation: intent('Find my previous conversation about water quality'),
+      config,
+      fetcher: jest.fn(),
+      session: 'token',
+      userId: 'current-user',
+    });
+
+    expect(getConvosByCursor).toHaveBeenNthCalledWith(1, 'current-user', {
+      limit: 5,
+      isArchived: false,
+      search: 'water quality',
+    });
+    expect(getConvosByCursor).toHaveBeenNthCalledWith(2, 'current-user', {
+      limit: 5,
+      isArchived: true,
+      search: 'water quality',
+    });
+    expect(operation.content).toEqual([
+      {
+        type: 'conversation',
+        conversationId: '65a000000000000000000001',
+        title: 'Water quality in Dhaka',
+      },
+      {
+        type: 'conversation',
+        conversationId: '65a000000000000000000002',
+        title: 'Older water quality notes',
+      },
+    ]);
+  });
+
+  it('returns a typed interface preference change', async () => {
+    const operation = intent('Set my theme to dark');
+    const response = await runOperation({
+      operation,
+      config,
+      fetcher: jest.fn(),
+      session: 'token',
+    });
+    expect(response).toMatchObject({
+      kind: 'text',
+      actions: [
+        {
+          capability: 'interface.preference',
+          version: 1,
+          pendingApproval: false,
+          metadata: { theme: 'dark' },
+        },
+      ],
+    });
   });
 
   it('records a memory only after an explicit consent grant', async () => {

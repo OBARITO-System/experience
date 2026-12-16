@@ -1,5 +1,9 @@
 /** @jest-environment jsdom */
+import { RecoilRoot } from 'recoil';
+import { ThemeContext } from '@librechat/client';
+import { Provider as JotaiProvider } from 'jotai';
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { ContextType } from 'react';
 import Actions from './Actions';
 
 const mockSubmit = jest.fn();
@@ -65,5 +69,46 @@ describe('OBARITO Search Intelligence actions', () => {
     );
     expect(container.querySelector('button')).toBeNull();
     expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('applies an explicit theme change to the existing interface preference', () => {
+    const setTheme = jest.fn();
+    const themeContext = {
+      theme: 'system',
+      setTheme,
+      resolvedMode: 'light',
+      highContrast: false,
+      setThemeRGB: jest.fn(),
+      setThemeDefinition: jest.fn(),
+      setThemeName: jest.fn(),
+      resetTheme: jest.fn(),
+    } as ContextType<typeof ThemeContext>;
+
+    render(
+      <RecoilRoot>
+        <JotaiProvider>
+          <ThemeContext.Provider value={themeContext}>
+            <Actions
+              result={{
+                schemaVersion: 1,
+                kind: 'text',
+                id: 'preference-1',
+                content: 'Done',
+                actions: [
+                  {
+                    capability: 'interface.preference',
+                    version: 1,
+                    pendingApproval: false,
+                    metadata: { theme: 'dark' },
+                  },
+                ],
+                status: 'completed',
+              }}
+            />
+          </ThemeContext.Provider>
+        </JotaiProvider>
+      </RecoilRoot>,
+    );
+    expect(setTheme).toHaveBeenCalledWith('dark');
   });
 });

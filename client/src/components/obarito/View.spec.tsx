@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { MemoryRouter } from 'react-router-dom';
 import { render, screen } from '@testing-library/react';
 import Result from './View';
 
@@ -59,5 +60,28 @@ describe('OBARITO Result view', () => {
       />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent('com_obarito_result_invalid');
+  });
+
+  it('renders private history results as local reopen links', () => {
+    const history = {
+      ...base,
+      kind: 'list',
+      content: [
+        {
+          type: 'conversation',
+          conversationId: '65a000000000000000000001',
+          title: 'Water quality in Dhaka',
+        },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <Result content={marker(history)} renderMarkdown={(content) => <div>{content}</div>} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Water quality in Dhaka' })).toHaveAttribute(
+      'href',
+      '/c/65a000000000000000000001',
+    );
   });
 });

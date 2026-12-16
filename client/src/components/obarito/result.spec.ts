@@ -87,4 +87,22 @@ describe('OBARITO Result transport', () => {
       error: 'malformed',
     });
   });
+
+  it('accepts only bounded, supported interface preference changes', () => {
+    const preference = {
+      capability: 'interface.preference',
+      version: 1,
+      pendingApproval: false,
+      metadata: { theme: 'dark', uiScale: 1.2, locale: 'fr' },
+    };
+    expect(parseResult(marker({ ...result, actions: [preference] }))?.ok).toBe(true);
+    expect(
+      parseResult(
+        marker({
+          ...result,
+          actions: [{ ...preference, metadata: { theme: 'dark', locale: 'unsupported' } }],
+        }),
+      ),
+    ).toEqual({ ok: false, error: 'malformed' });
+  });
 });

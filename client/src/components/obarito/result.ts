@@ -1,3 +1,5 @@
+import { supportedLocales } from '~/locales/resolve';
+
 export const RESULT_KINDS = [
   'text',
   'list',
@@ -60,6 +62,31 @@ const text = (value: unknown): value is string =>
 const object = (value: unknown): value is Record<string, unknown> =>
   value != null && typeof value === 'object' && !Array.isArray(value);
 
+const validPreferenceAction = (value: Record<string, unknown>) => {
+  if (value.capability !== 'interface.preference') return true;
+  const metadata = value.metadata;
+  if (value.version !== 1 || value.pendingApproval !== false || !object(metadata)) return false;
+  const entries = Object.entries(metadata);
+  return (
+    entries.length > 0 &&
+    entries.every(([key, item]) => {
+      if (key === 'theme') return item === 'light' || item === 'dark' || item === 'system';
+      if (key === 'uiScale') {
+        return typeof item === 'number' && Number.isFinite(item) && item >= 0.5 && item <= 1.5;
+      }
+      if (key === 'scaleDelta') {
+        return (
+          typeof item === 'number' && Number.isFinite(item) && item !== 0 && Math.abs(item) <= 0.5
+        );
+      }
+      if (key === 'locale') {
+        return typeof item === 'string' && (supportedLocales as readonly string[]).includes(item);
+      }
+      return false;
+    })
+  );
+};
+
 const validAction = (value: unknown): value is ResultAction =>
   object(value) &&
   text(value.capability) &&
@@ -67,6 +94,7 @@ const validAction = (value: unknown): value is ResultAction =>
   typeof value.pendingApproval === 'boolean' &&
   (value.label == null || text(value.label)) &&
   (value.metadata == null || object(value.metadata)) &&
+  validPreferenceAction(value) &&
   !Object.keys(value).some((key) => /script|url|javascript/i.test(key));
 
 const validContent = (kind: ResultKind, content: unknown): boolean => {

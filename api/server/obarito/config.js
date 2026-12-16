@@ -12,14 +12,14 @@ const EXPERIENCE_PATHS = {
   createAccount: '/login?mode=create',
   account: '/c/new',
   voice: '/c/new',
+  feedback: '/obarito/feedback.html',
+  report: '/obarito/report.html',
   privacy: '/obarito/privacy.html',
   terms: '/obarito/terms.html',
 };
 const PUBLIC_LINKS = {
   about: 'https://briefing.redfortops.com/',
   contact: 'https://redfortops.com/contact',
-  feedback: 'https://redfortops.com/contact',
-  report: 'https://redfortops.com/contact',
 };
 
 const oidcSettings = (env, experienceOrigin) => {
@@ -376,7 +376,6 @@ const createConfigAdapter = (config = getExperienceConfig()) => {
     postLogin: (payload) => ({
       ...payload,
       helpAndFaqURL: config.public.links.about,
-      customFooter: config.public.name,
       socialLogins: ['openid'],
       allowAccountDeletion: false,
       allowNameChange: false,

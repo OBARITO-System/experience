@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Feedback · OBARITO</title>
+    <link rel="icon" type="image/svg+xml" href="/obarito/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: light;
+        font:
+          100%/1.65 system-ui,
+          sans-serif;
+        color: #38111f;
+        background: #fff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        width: min(100% - 2rem, 760px);
+        margin: 0 auto;
+        padding: 1.5rem 0 4rem;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        border-bottom: 1px solid #f1dce5;
+        padding-bottom: 1rem;
+      }
+      header img {
+        display: block;
+        width: min(12rem, 48vw);
+        height: 3rem;
+        object-fit: contain;
+        object-position: left center;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+      }
+      h1 {
+        margin: 3rem 0 1rem;
+        color: #700927;
+        font:
+          500 clamp(2.4rem, 7vw, 3.6rem) / 1.1 Georgia,
+          serif;
+        letter-spacing: -0.03em;
+      }
+      p {
+        max-width: 68ch;
+        color: #54283a;
+      }
+      a {
+        color: #8c0053;
+        text-underline-offset: 0.2em;
+      }
+      a:hover {
+        color: #700927;
+      }
+      @media (max-width: 480px) {
+        header {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="/" aria-label="OBARITO home"><img src="/obarito/logo.svg" alt="OBARITO" /></a>
+        <nav aria-label="Public links">
+          <a href="https://briefing.redfortops.com/">About OBARITO</a>
+          <a href="https://redfortops.com/contact">Contact</a>
+        </nav>
+      </header>
+      <h1>Feedback</h1>
+      <p>Share feedback about OBARITO through the public Red Fort Ops contact page.</p>
+      <p><a href="https://redfortops.com/contact">Open the contact page</a></p>
+    </main>
+  </body>
+</html>

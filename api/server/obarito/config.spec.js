@@ -45,6 +45,13 @@ describe('OBARITO config', () => {
     expect(config.public.links.privacy).toBe(
       'https://experience.obarito.test/obarito/privacy.html',
     );
+    expect(config.public.links).toMatchObject({
+      about: 'https://briefing.redfortops.com/',
+      contact: 'https://redfortops.com/contact',
+      feedback: 'https://experience.obarito.test/obarito/feedback.html',
+      report: 'https://experience.obarito.test/obarito/report.html',
+      terms: 'https://experience.obarito.test/obarito/terms.html',
+    });
     expect(JSON.stringify(config.public.links)).not.toMatch(/platform\.obarito/);
     expect(config.public.auth.oidc).toBeNull();
     expect(config.platform.meUrl).toBe('https://platform.obarito.test/v1/me');
@@ -103,9 +110,9 @@ describe('OBARITO config', () => {
       allowAccountDeletion: false,
       allowNameChange: false,
       allowEmailChange: false,
-      customFooter: 'OBARITO',
       helpAndFaqURL: 'https://briefing.redfortops.com/',
     });
+    expect(adapter.postLogin({})).not.toHaveProperty('customFooter');
   });
 
   it('requires exactly one enforced endpoint and model spec', () => {

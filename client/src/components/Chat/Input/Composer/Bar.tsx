@@ -25,6 +25,14 @@ import { cn } from '~/utils';
 
 /** Stable identity so the memo below is not defeated when tools are hidden. */
 const EMPTY_ENTRIES: PaletteEntry[] = [];
+const VOICE_STATE_LABELS = {
+  listening: 'com_obarito_voice_listening',
+  armed: 'com_obarito_voice_armed',
+  unavailable: 'com_obarito_voice_unavailable',
+  downloadable: 'com_obarito_voice_downloadable',
+  blocked: 'com_obarito_voice_blocked',
+  'secure-context': 'com_obarito_voice_requires_https',
+} as const;
 
 /** Matches the rows' `gap-1.5`, which the split arithmetic has to account for. */
 const CHIP_GAP = 6;
@@ -579,11 +587,7 @@ function Bar({
                   aria-live="polite"
                   className="text-text-secondary max-w-32 truncate text-xs"
                 >
-                  {localize(
-                    voice.state === 'secure-context'
-                      ? 'com_obarito_voice_requires_https'
-                      : `com_obarito_voice_${voice.state}`,
-                  )}
+                  {localize(VOICE_STATE_LABELS[voice.state])}
                 </span>
               )}
             </>

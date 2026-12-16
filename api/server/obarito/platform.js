@@ -119,7 +119,12 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   // Expose only the selected bridge, without provider URLs, keys or other catalogs.
   router.get('/endpoints', requireJwtAuth, (_req, res) =>
     res.json({
-      OBARITO: { type: 'custom', userProvide: false, userProvideURL: false, modelDisplayLabel: 'OBARITO' },
+      OBARITO: {
+        type: 'custom',
+        userProvide: false,
+        userProvideURL: false,
+        modelDisplayLabel: 'OBARITO',
+      },
     }),
   );
   router.get('/models', requireJwtAuth, (_req, res) =>

@@ -18,7 +18,8 @@ export function obaritoChatRoute(
     return 'submit';
   }
   if (
-    (method === 'GET' && /^\/agents\/chat\/(active|(?:stream|status)\/[a-zA-Z0-9_-]+)$/.test(path)) ||
+    (method === 'GET' &&
+      /^\/agents\/chat\/(active|(?:stream|status)\/[a-zA-Z0-9_-]+)$/.test(path)) ||
     (method === 'POST' && path === '/agents/chat/abort')
   ) {
     return 'transport';

@@ -25,13 +25,6 @@ jest.mock('livekit-client', () => ({
 
 describe('OBARITO voice control', () => {
   it('reports unsupported browsers without starting capture', () => {
-    const getUserMedia = navigator.mediaDevices?.getUserMedia;
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        configurable: true,
-        value: undefined,
-      });
-    }
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: undefined,
@@ -40,12 +33,5 @@ describe('OBARITO voice control', () => {
     render(<Voice />);
     fireEvent.click(screen.getByRole('button', { name: 'com_obarito_voice_enable' }));
     expect(screen.getByRole('status')).toHaveTextContent('com_obarito_voice_unsupported');
-
-    if (getUserMedia) {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: { getUserMedia },
-      });
-    }
   });
 });

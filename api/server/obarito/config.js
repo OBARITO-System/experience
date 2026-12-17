@@ -212,6 +212,7 @@ const getExperienceConfig = (env = process.env) => {
     public: {
       name: 'OBARITO',
       voiceEnabled: isTrue(env.OBARITO_VOICE_ENABLED),
+      wakeWordUrl: env.OBARITO_VOICE_WAKE_MODEL_URL?.trim() || '/obarito/obarito.onnx',
       links,
     },
   };

@@ -3,6 +3,7 @@ import type { TStartupConfig } from 'librechat-data-provider';
 export type ExperienceConfig = {
   name: 'OBARITO';
   voiceEnabled: boolean;
+  wakeWordUrl?: string;
   links: {
     signIn: string;
     createAccount: string;

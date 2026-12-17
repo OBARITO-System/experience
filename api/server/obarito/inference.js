@@ -415,6 +415,59 @@ const chunk = (id, content, finish = null) =>
     ],
   })}\n\n`;
 
+const voiceActor = (req) => {
+  if (req.obaritoActor) {
+    return {
+      subjectId: req.obaritoActor.identityId,
+      tenantId: req.obaritoActor.tenantId,
+      scopes: [...new Set([...(req.obaritoActor.scopes ?? []), 'voice:session'])],
+    };
+  }
+  let subjectId;
+  if (typeof req.user?.id === 'string') {
+    subjectId = req.user.id;
+  } else if (typeof req.user?._id === 'string') {
+    subjectId = req.user._id;
+  }
+  if (!subjectId) return;
+  return {
+    subjectId,
+    tenantId: typeof req.user?.tenantId === 'string' ? req.user.tenantId : 'guest',
+    scopes: ['voice:session'],
+  };
+};
+
+const proxyVoice = async ({ config, fetcher, req, res, path, method = 'POST', body }) => {
+  const actor = voiceActor(req);
+  if (!actor) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+  let upstream;
+  try {
+    upstream = await fetcher(new URL(path, config.gateway.origin).href, {
+      method,
+      headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.gateway.timeoutMs),
+    });
+  } catch {
+    return safeError(res, 503, 'VOICE_PROVIDER_UNAVAILABLE');
+  }
+  let value;
+  try {
+    value = await upstream.json();
+  } catch {
+    return safeError(res, 502, 'INVALID_VOICE_RESPONSE');
+  }
+  if (!upstream.ok) {
+    const code =
+      typeof value?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(value.code)
+        ? value.code
+        : 'VOICE_REQUEST_REJECTED';
+    return safeError(res, upstream.status, code);
+  }
+  return res.status(upstream.status).json(value);
+};
+
 const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO inference adapter requires config');
   const router = express.Router();
@@ -438,6 +491,70 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       ...(upstream.ok ? {} : { code: 'INFERENCE_UNAVAILABLE' }),
     });
   });
+
+  router.get('/v1/voice/status', requireJwtAuth, async (req, res) =>
+    proxyVoice({
+      config,
+      fetcher,
+      req,
+      res,
+      path: '/health/voice',
+      method: 'GET',
+    }),
+  );
+
+  router.post('/v1/voice/sessions', requireJwtAuth, async (req, res) => {
+    const actor = voiceActor(req);
+    if (!actor) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+    return proxyVoice({
+      config,
+      fetcher,
+      req,
+      res,
+      path: '/v1/voice/sessions',
+      body: {
+        schemaVersion: '1.0.0',
+        actor,
+        locale: typeof req.body?.locale === 'string' ? req.body.locale : 'en',
+        captureConsent: req.body?.captureConsent === true,
+        ttlSeconds: 300,
+        textFallbackConsent: req.body?.textFallbackConsent !== false,
+      },
+    });
+  });
+
+  router.post('/v1/voice/sessions/:id/state', requireJwtAuth, async (req, res) =>
+    proxyVoice({
+      config,
+      fetcher,
+      req,
+      res,
+      path: `/v1/voice/sessions/${encodeURIComponent(req.params.id)}/state`,
+      body: { actor: voiceActor(req) },
+    }),
+  );
+
+  router.post('/v1/voice/sessions/:id/events', requireJwtAuth, async (req, res) =>
+    proxyVoice({
+      config,
+      fetcher,
+      req,
+      res,
+      path: `/v1/voice/sessions/${encodeURIComponent(req.params.id)}/events`,
+      body: { actor: voiceActor(req), event: req.body?.event },
+    }),
+  );
+
+  router.post('/v1/voice/sessions/:id/stop', requireJwtAuth, async (req, res) =>
+    proxyVoice({
+      config,
+      fetcher,
+      req,
+      res,
+      path: `/v1/voice/sessions/${encodeURIComponent(req.params.id)}/stop`,
+      body: { actor: voiceActor(req) },
+    }),
+  );
 
   router.post('/v1/chat/completions', requireJwtAuth, async (req, res) => {
     let request;

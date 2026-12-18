@@ -7,6 +7,7 @@ const DEFAULT_MAX_STREAM_BYTES = 2 * 1024 * 1024;
 const DEFAULT_PLATFORM_TIMEOUT_MS = 5000;
 const DEFAULT_SEARCH_PROJECTION_RETRIES = 8;
 const DEFAULT_SEARCH_PROJECTION_DELAY_MS = 500;
+const path = require('node:path');
 const PLATFORM_PATHS = {
   signIn: '/sign-in',
   createAccount: '/create-account',
@@ -209,6 +210,7 @@ const getExperienceConfig = (env = process.env) => {
         5000,
       ),
     },
+    submissionsDir: path.resolve(env.OBARITO_SUBMISSIONS_DIR || 'api/data/obarito-submissions'),
     public: {
       name: 'OBARITO',
       voiceEnabled: isTrue(env.OBARITO_VOICE_ENABLED),

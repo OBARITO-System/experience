@@ -149,11 +149,49 @@ const parseCommand = (value) => {
     ['/obarito service correct ', 'correct'],
     ['/obarito service discover ', 'discover'],
     ['/obarito service review ', 'review'],
+    ['/obarito public ', 'public'],
+    ['/obarito submit feedback ', 'feedback'],
+    ['/obarito submit report ', 'report'],
   ];
   const entry = prefixes.find(([prefix]) => value.trimStart().startsWith(prefix));
   if (!entry) return;
   const [prefix, kind] = entry;
   const body = value.trimStart().slice(prefix.length);
+  if (kind === 'public') {
+    const topic = body.trim().toLowerCase();
+    if (
+      !['about', 'contact', 'feedback', 'report', 'privacy', 'terms', 'whats-new'].includes(topic)
+    ) {
+      throw failure('INVALID_PUBLIC_TOPIC', 'Public topic is unsupported');
+    }
+    return { kind, payload: { topic } };
+  }
+  if (kind === 'feedback' || kind === 'report') {
+    let payload;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      throw failure('INVALID_SUBMISSION', 'Submission must be JSON');
+    }
+    if (
+      !payload ||
+      typeof payload.message !== 'string' ||
+      payload.message.trim().length < 3 ||
+      payload.message.length > 4000
+    ) {
+      throw failure('INVALID_SUBMISSION', 'A 3-4000 character message is required');
+    }
+    if (/(\bpassword\b|\botp\b|\brecovery (code|phrase|secret)\b)/i.test(payload.message)) {
+      throw failure('SENSITIVE_SUBMISSION_REJECTED', 'Do not submit passwords or recovery secrets');
+    }
+    return {
+      kind,
+      payload: {
+        message: payload.message.trim(),
+        email: typeof payload.email === 'string' ? payload.email.slice(0, 254) : undefined,
+      },
+    };
+  }
   if (kind === 'register') return { kind, payload: registration(body) };
   if (kind === 'correct') return { kind, payload: correction(body) };
   if (kind === 'review') return { kind, payload: review(body) };

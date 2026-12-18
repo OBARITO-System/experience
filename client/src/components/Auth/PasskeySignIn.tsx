@@ -10,9 +10,15 @@ import { useLocalize } from '~/hooks';
  * Mounting this also arms the browser's conditional (autofill) ceremony, which
  * is why it renders even while the button itself is busy.
  */
-function PasskeySignIn({ enabled }: { enabled: boolean }) {
+function PasskeySignIn({
+  enabled,
+  preserveConversation = false,
+}: {
+  enabled: boolean;
+  preserveConversation?: boolean;
+}) {
   const localize = useLocalize();
-  const { signIn, isSigningIn } = usePasskeySignIn({ enabled });
+  const { signIn, isSigningIn } = usePasskeySignIn({ enabled, preserveConversation });
 
   if (!enabled) {
     return null;

@@ -1,4 +1,6 @@
 const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 const { COOKIE, sessionValue } = require('./session');
@@ -415,6 +417,82 @@ const chunk = (id, content, finish = null) =>
     ],
   })}\n\n`;
 
+const releaseHistoryPath = path.resolve(__dirname, '../../../product/release-history.json');
+
+const publicTopic = ({ topic, locale, config }) => {
+  const bengali = locale.toLowerCase().startsWith('bn');
+  const url = config.public.links[topic === 'whats-new' ? 'about' : topic];
+  const copy = {
+    en: {
+      about: 'About OBARITO',
+      contact: 'Contact OBARITO',
+      feedback: 'Share feedback in this conversation',
+      report: 'Report a problem in this conversation',
+      privacy: 'Privacy policy',
+      terms: 'Terms of service',
+      'whats-new': "What's new",
+    },
+    bn: {
+      about: 'OBARITO সম্পর্কে',
+      contact: 'OBARITO যোগাযোগ',
+      feedback: 'এই কথোপকথনে মতামত দিন',
+      report: 'এই কথোপকথনে সমস্যা রিপোর্ট করুন',
+      privacy: 'গোপনীয়তা নীতি',
+      terms: 'সেবা শর্ত',
+      'whats-new': 'নতুন কী',
+    },
+  };
+  const language = bengali ? 'bn' : 'en';
+  const title = copy[language][topic];
+  if (topic === 'feedback') {
+    return `${title}\n\nReply with:\n/obarito submit feedback {"message":"Your feedback","email":"optional"}\n\nDo not include passwords, OTPs or recovery secrets.\n\n${url}`;
+  }
+  if (topic === 'report') {
+    return `${title}\n\nReply with:\n/obarito submit report {"message":"What happened","email":"optional"}\n\nDo not include passwords, OTPs or recovery secrets.\n\n${url}`;
+  }
+  if (topic === 'whats-new') {
+    let history;
+    try {
+      history = JSON.parse(fs.readFileSync(releaseHistoryPath, 'utf8'));
+    } catch {
+      return 'Release history is currently unavailable.';
+    }
+    const releases = history.releases
+      .map((release) => {
+        const improvements = release.improvements.length
+          ? `- ${release.improvements.join('\n- ')}`
+          : '';
+        const fixes = release.fixes.length ? `Fixes:\n- ${release.fixes.join('\n- ')}` : '';
+        return `Version ${release.version} (${release.status})\n${improvements}${fixes ? `\n${fixes}` : ''}`;
+      })
+      .join('\n\n');
+    const experimental = history.experimental.length
+      ? `Experimental:\n- ${history.experimental.join('\n- ')}`
+      : '';
+    const unreleased = history.unreleased.length
+      ? `Upcoming and unreleased:\n- ${history.unreleased.join('\n- ')}`
+      : '';
+    return `${title}\n\n${releases}${experimental ? `\n\n${experimental}` : ''}${unreleased ? `\n\n${unreleased}` : ''}`;
+  }
+  return `${title}\n\nAuthoritative page: ${url}`;
+};
+
+const submitPublic = ({ kind, payload, config, language }) => {
+  const dir = config.submissionsDir;
+  fs.mkdirSync(dir, { recursive: true });
+  const record = {
+    id: crypto.randomUUID(),
+    kind,
+    message: payload.message,
+    email: payload.email,
+    locale: locale(language),
+    createdAt: new Date().toISOString(),
+  };
+  fs.appendFileSync(path.join(dir, `${kind}.jsonl`), `${JSON.stringify(record)}\n`, 'utf8');
+  const bengali = record.locale.startsWith('bn');
+  return bengali ? 'আপনার জমা গ্রহণ করা হয়েছে।' : 'Your submission has been received.';
+};
+
 const voiceActor = (req) => {
   if (req.obaritoActor) {
     return {
@@ -568,6 +646,53 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       command = parseCommand(request.text);
     } catch (error) {
       return safeError(res, 400, error.code ?? 'INVALID_COMMAND');
+    }
+
+    if (command?.kind === 'public') {
+      const text = publicTopic({
+        topic: command.payload.topic,
+        locale: locale(req.get('accept-language')),
+        config,
+      });
+      const output = directCompletion(
+        {
+          schemaVersion: 1,
+          kind: 'text',
+          id: `public-${command.payload.topic}`,
+          content: text,
+          status: 'current',
+        },
+        request.stream,
+      );
+      if (!request.stream) return res.status(200).json(output);
+      res.status(200).type(SSE_TYPE);
+      return res.end(output);
+    }
+
+    if (command?.kind === 'feedback' || command?.kind === 'report') {
+      try {
+        const text = submitPublic({
+          kind: command.kind,
+          payload: command.payload,
+          config,
+          language: req.get('accept-language'),
+        });
+        const output = directCompletion(
+          {
+            schemaVersion: 1,
+            kind: 'text',
+            id: `${command.kind}-submission`,
+            content: text,
+            status: 'received',
+          },
+          request.stream,
+        );
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
+      } catch {
+        return safeError(res, 503, 'SUBMISSION_STORAGE_UNAVAILABLE');
+      }
     }
 
     if (command?.kind === 'register') {

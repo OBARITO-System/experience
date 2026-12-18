@@ -2,6 +2,8 @@ import React, { memo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Constants, hasConfiguredFooter } from 'librechat-data-provider';
 import type { TStartupConfig } from 'librechat-data-provider';
+import ConversationalFooter from '~/components/obarito/ConversationalFooter';
+import { experience } from '~/components/obarito/config';
 import { useGetStartupConfig } from '~/data-provider';
 import { policyUrls } from '~/utils/policies';
 import { useLocalize } from '~/hooks';
@@ -74,6 +76,9 @@ function Footer({ className, startupConfig, configuredOnly = false }: FooterProp
   const { data: fetchedConfig } = useGetStartupConfig({ enabled: shouldFetchConfig });
   const config = shouldFetchConfig ? fetchedConfig : startupConfig;
   const localize = useLocalize();
+  if (experience(config as TStartupConfig)) {
+    return <ConversationalFooter />;
+  }
 
   /** The same reading the consent and the auth footer use: a blank url is not
    *  a published policy. */

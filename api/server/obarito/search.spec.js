@@ -32,6 +32,23 @@ const response = (body, headers = {}) => ({
 });
 
 describe('OBARITO Search Intelligence commands', () => {
+  it('parses public and submission commands while rejecting sensitive submissions', () => {
+    expect(parseCommand('/obarito public about')).toEqual({
+      kind: 'public',
+      payload: { topic: 'about' },
+    });
+    expect(
+      parseCommand(
+        '/obarito submit feedback {"message":"The interface is clear","email":"guest@example.test"}',
+      ),
+    ).toEqual({
+      kind: 'feedback',
+      payload: { message: 'The interface is clear', email: 'guest@example.test' },
+    });
+    expect(() =>
+      parseCommand('/obarito submit report {"message":"My password is secret"}'),
+    ).toThrow();
+  });
   it('parses only explicit service commands with strict JSON payloads', () => {
     const payload = {
       kind: 'service',

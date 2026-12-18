@@ -116,7 +116,13 @@ function resolvePostLoginHref(): string {
  * back to login before the code can be entered. That step stays inside the
  * router, matching the password flow in `AuthContext`.
  */
-export function usePasskeySignIn({ enabled }: { enabled: boolean }) {
+export function usePasskeySignIn({
+  enabled,
+  preserveConversation = false,
+}: {
+  enabled: boolean;
+  preserveConversation?: boolean;
+}) {
   const localize = useLocalize();
   const navigate = useNavigate();
   const { showToast } = useToastContext();
@@ -145,9 +151,13 @@ export function usePasskeySignIn({ enabled }: { enabled: boolean }) {
         return;
       }
       clearLogoutPending();
+      if (preserveConversation) {
+        window.location.reload();
+        return;
+      }
       window.location.href = resolvePostLoginHref();
     },
-    [navigate],
+    [navigate, preserveConversation],
   );
 
   const signIn = useCallback(async () => {

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "product": "OBARITO",
+  "currentVersion": "0.8.9",
+  "source": "package.json",
+  "releases": [
+    {
+      "version": "0.8.9",
+      "status": "deployed",
+      "improvements": [
+        "OBARITO conversation experience",
+        "Canonical Platform and Knowledge integration",
+        "Text conversation preservation"
+      ],
+      "fixes": []
+    }
+  ],
+  "experimental": ["On-device wake-word training pipeline", "LiveKit voice session integration"],
+  "unreleased": []
+}

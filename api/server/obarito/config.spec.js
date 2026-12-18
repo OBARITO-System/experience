@@ -23,6 +23,21 @@ describe('OBARITO config', () => {
     expect(getExperienceConfig({})).toBeUndefined();
   });
 
+  it('allows HTTP only for explicitly internal Compose service origins', () => {
+    const internal = getExperienceConfig({
+      ...env,
+      OBARITO_GATEWAY_ORIGIN: 'http://gateway:8080',
+      OBARITO_PLATFORM_ORIGIN: 'http://platform:8080',
+      OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:8080',
+    });
+    expect(internal.gateway.origin).toBe('http://gateway:8080');
+    expect(internal.platform.origin).toBe('http://platform:8080');
+    expect(internal.knowledge.origin).toBe('http://knowledge:8080');
+    expect(() => getExperienceConfig({ ...env, DOMAIN_SERVER: 'http://experience:3080' })).toThrow(
+      'OBARITO experience config',
+    );
+  });
+
   it('fails closed when a local identity path remains enabled', () => {
     expect(() => getExperienceConfig({ ...env, ALLOW_EMAIL_LOGIN: 'true' })).toThrow(
       'ALLOW_EMAIL_LOGIN must be false',

@@ -38,7 +38,16 @@ const required = (env, key) => {
   return value;
 };
 
-const parseOrigin = (env, key) => {
+const composeHost = (hostname) =>
+  hostname !== 'localhost' &&
+  hostname !== '127.0.0.1' &&
+  hostname !== '[::1]' &&
+  (/^[a-z][a-z0-9_-]*$/i.test(hostname) ||
+    /^(10(?:\.\d{1,3}){3}|172\.(1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2})$/.test(
+      hostname,
+    ));
+
+const parseOrigin = (env, key, allowComposeHttp = false) => {
   const value = required(env, key);
   let url;
   try {
@@ -48,7 +57,8 @@ const parseOrigin = (env, key) => {
   }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) ||
+    (url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && (local || (allowComposeHttp && composeHost(url.hostname))))) ||
     url.username ||
     url.password ||
     url.search ||
@@ -110,9 +120,9 @@ const getExperienceConfig = (env = process.env) => {
   }
 
   assertCanonicalIdentity(env);
-  const gatewayOrigin = parseOrigin(env, 'OBARITO_GATEWAY_ORIGIN');
-  const platformOrigin = parseOrigin(env, 'OBARITO_PLATFORM_ORIGIN');
-  const knowledgeOrigin = parseOrigin(env, 'OBARITO_KNOWLEDGE_ORIGIN');
+  const gatewayOrigin = parseOrigin(env, 'OBARITO_GATEWAY_ORIGIN', true);
+  const platformOrigin = parseOrigin(env, 'OBARITO_PLATFORM_ORIGIN', true);
+  const knowledgeOrigin = parseOrigin(env, 'OBARITO_KNOWLEDGE_ORIGIN', true);
   const experienceOrigin = parseOrigin(env, 'DOMAIN_SERVER');
   const modelId = parseModel(env);
   const modelDigest = required(env, 'OBARITO_MODEL_DIGEST');

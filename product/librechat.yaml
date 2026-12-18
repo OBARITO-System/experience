@@ -16,7 +16,8 @@ interface:
   prompts: false
   projects: false
   skills: false
-  marketplace: false
+  marketplace:
+    use: false
   runCode: false
   webSearch: false
   memories: false

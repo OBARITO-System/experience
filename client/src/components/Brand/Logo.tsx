@@ -27,8 +27,8 @@ export default function Logo({ className, alt, titleFallback = false }: LogoProp
   const boot = typeof window === 'undefined' ? undefined : window.__LIBRECHAT_CONFIG__;
   /* Until `/api/config` answers, the shell's own answer keeps the bundled logo from flashing. */
   const obarito =
-    (config as TStartupConfig & { experience?: unknown }).experience != null ||
-    (boot as typeof boot & { experience?: unknown })?.experience != null;
+    (config as (TStartupConfig & { experience?: unknown }) | undefined)?.experience != null ||
+    (boot as (typeof boot & { experience?: unknown }) | undefined)?.experience != null;
   let logo: { url?: string; darkUrl?: string } = obarito
     ? { url: '/obarito/mark.svg' }
     : { url: boot?.logoUrl, darkUrl: boot?.logoDarkUrl };

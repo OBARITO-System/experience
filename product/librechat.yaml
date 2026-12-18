@@ -12,7 +12,12 @@ interface:
   playground: true
   multiConvo: true
   agents: false
-  remoteAgents: false
+  remoteAgents:
+    use: false
+    create: false
+    share: false
+    shareGroups: false
+    public: false
   prompts: false
   projects: false
   skills: false

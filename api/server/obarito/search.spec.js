@@ -48,6 +48,14 @@ describe('OBARITO Search Intelligence commands', () => {
     expect(() =>
       parseCommand('/obarito submit report {"message":"My password is secret"}'),
     ).toThrow();
+    expect(parseCommand('/obarito auth sign-in')).toEqual({
+      kind: 'auth',
+      payload: { mode: 'sign-in' },
+    });
+    expect(parseCommand('/obarito auth sign-up')).toEqual({
+      kind: 'auth',
+      payload: { mode: 'sign-up' },
+    });
   });
   it('parses only explicit service commands with strict JSON payloads', () => {
     const payload = {

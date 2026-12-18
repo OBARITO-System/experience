@@ -4,6 +4,8 @@ import { useLocalize } from '~/hooks';
 import { experience } from './config';
 
 const topics = [
+  ['auth-sign-in', 'com_auth_sign_in'],
+  ['auth-sign-up', 'com_auth_sign_up'],
   ['about', 'com_obarito_about'],
   ['contact', 'com_obarito_contact'],
   ['feedback', 'com_obarito_feedback'],
@@ -20,8 +22,12 @@ export default function ConversationalFooter() {
   const product = experience(config);
   if (!product) return null;
 
-  const prompt = (topic: (typeof topics)[number][0]) =>
-    setValue('text', `/obarito public ${topic}`, { shouldDirty: true, shouldValidate: true });
+  const prompt = (topic: (typeof topics)[number][0]) => {
+    let command = `/obarito public ${topic}`;
+    if (topic === 'auth-sign-in') command = '/obarito auth sign-in';
+    if (topic === 'auth-sign-up') command = '/obarito auth sign-up';
+    setValue('text', command, { shouldDirty: true, shouldValidate: true });
+  };
 
   return (
     <div

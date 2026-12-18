@@ -24,6 +24,16 @@ jest.mock('livekit-client', () => ({
 }));
 
 describe('OBARITO voice control', () => {
+  it('does not start wake detection when the trained model is unavailable', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: jest.fn() },
+    });
+    global.fetch = jest.fn().mockResolvedValue({ ok: false }) as jest.Mock;
+    render(<Voice wakeModelUrl="/missing.onnx" />);
+    fireEvent.click(screen.getByRole('button', { name: 'com_obarito_voice_enable' }));
+    expect(await screen.findByText('com_obarito_voice_model_unavailable')).toBeTruthy();
+  });
   it('reports unsupported browsers without starting capture', () => {
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,

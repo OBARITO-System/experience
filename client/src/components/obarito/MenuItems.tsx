@@ -21,6 +21,8 @@ export default function ObaritoMenuItems({
   if (!product) return null;
 
   const entries = [
+    ['auth-sign-in', 'com_auth_sign_in', UserRound],
+    ['auth-sign-up', 'com_auth_sign_up', UserRound],
     ...(product.voiceEnabled ? [['voice', 'com_obarito_voice', Mic] as const] : []),
     ['about', 'com_obarito_about', ExternalLink],
     ['contact', 'com_obarito_contact', MessageSquare],
@@ -38,14 +40,16 @@ export default function ObaritoMenuItems({
       {entries.map(([topic, key, Icon]) => (
         <Menu.MenuItem
           key={key}
-          onClick={() =>
-            topic === 'voice'
-              ? openInNewTab(product.links.voice)
-              : setValue('text', `/obarito public ${topic}`, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                })
-          }
+          onClick={() => {
+            if (topic === 'voice') {
+              openInNewTab(product.links.voice);
+              return;
+            }
+            let command = `/obarito public ${topic}`;
+            if (topic === 'auth-sign-in') command = '/obarito auth sign-in';
+            if (topic === 'auth-sign-up') command = '/obarito auth sign-up';
+            setValue('text', command, { shouldDirty: true, shouldValidate: true });
+          }}
           className="select-item text-sm"
         >
           <Icon className="icon-md" aria-hidden="true" />

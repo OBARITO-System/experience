@@ -66,6 +66,7 @@ import useAttachTarget from '~/hooks/Input/useAttachTarget';
 import { handedComposerFilesFamily } from '~/store/handoff';
 import { chatDirectionAtom } from '~/store/chatDirection';
 import { DraftField, DraftHints } from './Composer/Draft';
+import { experience } from '~/components/obarito/config';
 import { sessionWorkspaceSlot } from '../Session/state';
 import { activePlayground } from '../Playground/state';
 import ProjectLandingChip from '../ProjectLandingChip';
@@ -106,7 +107,7 @@ function targetFailureKey({ denied, missing }: { denied: boolean; missing: boole
   return 'com_ui_chat_target_failed';
 }
 
-interface ChatFormProps {
+export interface ChatFormProps {
   index: number;
   placeholder?: string;
   project?: TChatProject;
@@ -958,7 +959,7 @@ const ChatForm = memo(function ChatForm({
           anchorRef={composerBoxRef}
           showTools={showTools}
           isSubmitting={isSubmitting}
-          showSpeech={speechToText}
+          showSpeech={speechToText && experience(startupConfig)?.voiceEnabled !== true}
           speechDisabled={speechDisabled}
           dictation={dictation}
           approvalSlot={approvalSlot}

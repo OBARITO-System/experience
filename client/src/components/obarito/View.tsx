@@ -1,5 +1,6 @@
 import type { ObaritoResult } from './result';
 import MarkdownLite from '~/components/Chat/Messages/Content/MarkdownLite';
+import PasskeySignIn from '~/components/Auth/PasskeySignIn';
 import { parseResult } from './result';
 import SaveResult from './SaveResult';
 import useStartup from './useStartup';
@@ -49,6 +50,29 @@ function Table({ content }: { content: ObaritoResult['content'] }) {
 }
 
 function Content({ result }: { result: ObaritoResult }) {
+  const localize = useLocalize();
+  if (result.kind === 'auth') {
+    const content = result.content as { mode?: 'sign-in' | 'sign-up'; createAccountUrl?: string };
+    return (
+      <div className="space-y-2">
+        {content.mode === 'sign-in' ? (
+          <PasskeySignIn enabled={true} preserveConversation />
+        ) : (
+          <button
+            type="button"
+            className="border-border-light text-text-primary rounded-md border px-3 py-2 text-sm"
+            onClick={() => {
+              if (typeof content.createAccountUrl === 'string') {
+                window.open(content.createAccountUrl, 'obarito-create-account', 'popup');
+              }
+            }}
+          >
+            {localize('com_obarito_continue_registration')}
+          </button>
+        )}
+      </div>
+    );
+  }
   if (result.kind === 'text' || result.kind === 'document') {
     return <MarkdownLite content={String(result.content)} />;
   }

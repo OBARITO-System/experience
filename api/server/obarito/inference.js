@@ -443,6 +443,14 @@ const publicTopic = ({ topic, locale, config }) => {
     },
   };
   const language = bengali ? 'bn' : 'en';
+  if (topic === 'identity') {
+    return bengali ? 'আমি OBARITO।' : 'I am OBARITO.';
+  }
+  if (topic === 'model') {
+    return bengali
+      ? `OBARITO-এর অধীনে কনফিগার করা মডেল হলো ${config.gateway.modelId}।`
+      : `The underlying configured model is ${config.gateway.modelId}.`;
+  }
   const title = copy[language][topic];
   if (topic === 'feedback') {
     return `${title}\n\nReply with:\n/obarito submit feedback {"message":"Your feedback","email":"optional"}\n\nDo not include passwords, OTPs or recovery secrets.\n\n${url}`;
@@ -646,6 +654,49 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       command = parseCommand(request.text);
     } catch (error) {
       return safeError(res, 400, error.code ?? 'INVALID_COMMAND');
+    }
+
+    const identityQuestion =
+      /\b(who are you|who you are|what (is|are) you|what model|which model|underlying model|আপনি কে|কে তুমি)\b/i.test(
+        request.text,
+      );
+    if (identityQuestion) {
+      const asksModel = /\b(what model|which model|underlying model|মডেল)\b/i.test(request.text);
+      const identityText = asksModel
+        ? `I am OBARITO. The underlying configured model is ${config.gateway.modelId}.`
+        : 'I am OBARITO.';
+      const output = directCompletion(
+        {
+          schemaVersion: 1,
+          kind: 'text',
+          id: 'obarito-identity',
+          content: identityText,
+          status: 'completed',
+        },
+        request.stream,
+      );
+      if (!request.stream) return res.status(200).json(output);
+      res.status(200).type(SSE_TYPE);
+      return res.end(output);
+    }
+
+    if (command?.kind === 'auth') {
+      const output = directCompletion(
+        {
+          schemaVersion: 1,
+          kind: 'auth',
+          id: `auth-${command.payload.mode}`,
+          content: {
+            mode: command.payload.mode,
+            createAccountUrl: config.public.links.createAccount,
+          },
+          status: 'pending',
+        },
+        request.stream,
+      );
+      if (!request.stream) return res.status(200).json(output);
+      res.status(200).type(SSE_TYPE);
+      return res.end(output);
     }
 
     if (command?.kind === 'public') {

@@ -11,6 +11,7 @@ export const RESULT_KINDS = [
   'booking',
   'approval',
   'payment',
+  'auth',
 ] as const;
 export const RESULT_STATUSES = ['pending', 'completed', 'failed', 'cancelled'] as const;
 

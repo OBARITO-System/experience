@@ -1,3 +1,4 @@
+import type { TStartupConfig } from 'librechat-data-provider';
 import type { AuthImageState } from '~/components/Auth/image';
 import { useAuthImage } from '~/components/Auth/image';
 import { useGetStartupConfig } from '~/data-provider';
@@ -25,13 +26,18 @@ export default function Logo({ className, alt, titleFallback = false }: LogoProp
   const { data: config } = useGetStartupConfig();
   const boot = typeof window === 'undefined' ? undefined : window.__LIBRECHAT_CONFIG__;
   /* Until `/api/config` answers, the shell's own answer keeps the bundled logo from flashing. */
-  const logo =
-    config != null ? config.interface?.logo : { url: boot?.logoUrl, darkUrl: boot?.logoDarkUrl };
+  const obarito =
+    (config as TStartupConfig & { experience?: unknown }).experience != null ||
+    (boot as typeof boot & { experience?: unknown })?.experience != null;
+  let logo: { url?: string; darkUrl?: string } = obarito
+    ? { url: '/obarito/mark.svg' }
+    : { url: boot?.logoUrl, darkUrl: boot?.logoDarkUrl };
+  if (config != null) logo = config.interface?.logo ?? logo;
   const light = useAuthImage(logo?.url);
   const dark = useAuthImage(logo?.darkUrl);
-  const bundled = useAuthImage(DEFAULT_LOGO);
+  const bundled = useAuthImage(obarito ? '/obarito/mark.svg' : DEFAULT_LOGO);
 
-  const title = config?.appTitle?.trim() || 'LibreChat';
+  const title = config?.appTitle?.trim() || (obarito ? 'OBARITO' : 'LibreChat');
   const label = alt ?? localize('com_ui_logo', { 0: title });
   const [baseId, base] = light.showImage
     ? (['light', light] as const)

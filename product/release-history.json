@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "product": "OBARITO",
   "currentVersion": "0.8.9",
-  "source": "package.json",
+  "source": "package.json and git history",
   "releases": [
     {
       "version": "0.8.9",
@@ -10,11 +10,15 @@
       "improvements": [
         "OBARITO conversation experience",
         "Canonical Platform and Knowledge integration",
-        "Text conversation preservation"
+        "Text conversation preservation",
+        "Conversational public information and submission commands"
       ],
       "fixes": []
     }
   ],
-  "experimental": ["On-device wake-word training pipeline", "LiveKit voice session integration"],
+  "experimental": [
+    "LiveKit voice session integration",
+    "Wake-word training pipeline; no trained OBARITO model is currently verified"
+  ],
   "unreleased": []
 }

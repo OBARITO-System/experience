@@ -107,6 +107,12 @@ export default function Voice({ wakeModelUrl = '/obarito/obarito.onnx' }: Props)
     setState('loading');
     setMessage(localize('com_obarito_voice_loading'));
     try {
+      const modelResponse = await fetch(wakeModelUrl, { method: 'HEAD', cache: 'no-store' });
+      if (!modelResponse.ok) {
+        setState('error');
+        setMessage(localize('com_obarito_voice_model_unavailable'));
+        return;
+      }
       const model = await WakeWordModel.create([wakeModelUrl], { sampleRate: 16000 });
       const listener = new WakeWordListener(model, { threshold: 0.5, debounce: 2 });
       const track = await createLocalAudioTrack();

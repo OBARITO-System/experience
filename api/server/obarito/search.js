@@ -152,15 +152,29 @@ const parseCommand = (value) => {
     ['/obarito public ', 'public'],
     ['/obarito submit feedback ', 'feedback'],
     ['/obarito submit report ', 'report'],
+    ['/obarito auth sign-in', 'auth-sign-in'],
+    ['/obarito auth sign-up', 'auth-sign-up'],
   ];
   const entry = prefixes.find(([prefix]) => value.trimStart().startsWith(prefix));
   if (!entry) return;
   const [prefix, kind] = entry;
   const body = value.trimStart().slice(prefix.length);
+  if (kind === 'auth-sign-in') return { kind: 'auth', payload: { mode: 'sign-in' } };
+  if (kind === 'auth-sign-up') return { kind: 'auth', payload: { mode: 'sign-up' } };
   if (kind === 'public') {
     const topic = body.trim().toLowerCase();
     if (
-      !['about', 'contact', 'feedback', 'report', 'privacy', 'terms', 'whats-new'].includes(topic)
+      ![
+        'about',
+        'contact',
+        'feedback',
+        'report',
+        'privacy',
+        'terms',
+        'whats-new',
+        'identity',
+        'model',
+      ].includes(topic)
     ) {
       throw failure('INVALID_PUBLIC_TOPIC', 'Public topic is unsupported');
     }

@@ -1,0 +1,54 @@
+const BLOCKED_PREFIXES = [
+  '/admin',
+  '/code-environments',
+  '/insights',
+  '/pull-requests',
+  '/api-keys',
+  '/keys',
+  '/models',
+  '/endpoints',
+  '/agents',
+  '/actions',
+  '/mcp',
+  '/presets',
+  '/projects',
+  '/prompts',
+  '/skills',
+  '/schedules',
+  '/channels',
+  '/memories',
+];
+
+const BLOCKED_AUTH = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/requestPasswordReset',
+  '/auth/resetPassword',
+  '/auth/2fa',
+  '/auth/cloudfront/refresh',
+  '/auth/graph-token',
+  '/auth/sharepoint-download',
+];
+
+const blocked = (path, method = 'GET') =>
+  BLOCKED_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)) ||
+  BLOCKED_AUTH.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)) ||
+  (path.startsWith('/auth/passkey') &&
+    path !== '/auth/passkey/login/options' &&
+    path !== '/auth/passkey/login/verify') ||
+  (path.startsWith('/user/') && path !== '/user') ||
+  (path === '/user' && method !== 'GET');
+
+const denyAlternateSurfaces = (req, res, next) => {
+  if (!blocked(req.path, req.method)) return next();
+  return res.status(404).json({ code: 'EXPERIENCE_SURFACE_UNAVAILABLE' });
+};
+
+const denyDirectOAuth = (_req, res) =>
+  res.status(404).json({ code: 'EXPERIENCE_CANONICAL_SIGN_IN_REQUIRED' });
+
+module.exports = {
+  denyDirectOAuth,
+  denyAlternateSurfaces,
+  blocked,
+};

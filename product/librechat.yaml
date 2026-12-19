@@ -1,0 +1,68 @@
+version: 1.2.1
+
+interface:
+  logo:
+    url: /obarito/mark.svg
+  customWelcome: Welcome to OBARITO
+  landingHeading: greeting
+  landingFooter: composer
+  modelSelect: false
+  parameters: false
+  presets: false
+  playground: true
+  multiConvo: true
+  agents: false
+  remoteAgents: false
+  prompts: false
+  projects: false
+  skills: false
+  marketplace: false
+  runCode: false
+  webSearch: false
+  memories: false
+  defaultPinnedTools: []
+  mcpServers:
+    use: false
+    create: false
+    share: false
+    public: false
+    configureObo: false
+  privacyPolicy:
+    externalUrl: ${OBARITO_PLATFORM_ORIGIN}/privacy
+  termsOfService:
+    externalUrl: ${OBARITO_PLATFORM_ORIGIN}/terms
+
+endpoints:
+  custom:
+    - name: OBARITO
+      apiKey: unused
+      baseURL: ${DOMAIN_SERVER}/api/obarito/v1
+      models:
+        default:
+          - ${OBARITO_MODEL_ID}
+        fetch: false
+      headers:
+        Authorization: Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}
+      titleConvo: false
+      vision: false
+      dropParams:
+        - temperature
+        - top_p
+        - presence_penalty
+        - frequency_penalty
+        - tools
+        - tool_choice
+      modelDisplayLabel: OBARITO
+
+modelSpecs:
+  enforce: true
+  prioritize: true
+  list:
+    - name: obarito
+      label: OBARITO
+      description: OBARITO
+      default: true
+      showInMenu: false
+      preset:
+        endpoint: OBARITO
+        model: ${OBARITO_MODEL_ID}

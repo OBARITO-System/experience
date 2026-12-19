@@ -20,6 +20,7 @@ const {
 } = require('@librechat/api');
 const { getAppConfig } = require('~/server/services/Config');
 const { getUserById } = require('~/models');
+const obarito = require('~/server/obarito/auth');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -44,7 +45,6 @@ const getAuthStrategies = (req) => {
   const openIdReuseUserId = getValidOpenIdReuseUserId(parsedCookies.openid_user_id);
   const useOpenIdJwt =
     tokenProvider === 'openid' && openidJwtAvailable && openIdReuseUserId != null;
-
   return {
     tokenProvider,
     tokenSource: getAuthTokenSource(req),
@@ -100,6 +100,9 @@ const requireTermsAcceptanceOnRead = createTermsRouteGate({ getAppConfig });
  * for downstream Mongoose tenant isolation and structured logging.
  */
 const requireJwtAuth = (req, res, next) => {
+  if (obarito.requirePlatform(req, res, next)) {
+    return;
+  }
   const {
     tokenProvider,
     tokenSource,

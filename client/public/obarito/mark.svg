@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">OBARITO</title>
+  <path fill="#0f766e" d="M256 40C137 40 40 137 40 256s97 216 216 216 216-97 216-216S375 40 256 40Zm0 72a144 144 0 1 1 0 288 144 144 0 0 1 0-288Z"/>
+  <path fill="#14b8a6" d="M256 160a96 96 0 1 0 0 192c29 0 55-13 73-33l-61-37a26 26 0 1 1-26-26l37-61a96 96 0 0 0-23-35Z"/>
+</svg>

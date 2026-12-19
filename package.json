@@ -128,6 +128,8 @@
     "static-checks": "node scripts/static-checks.mts",
     "static-checks:full": "node scripts/static-checks.mts --full",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "verify:experience": "node scripts/verify-experience.mjs",
+    "verify:experience:journey": "node scripts/verify-experience-journey.mjs",
     "format": "npx prettier --write \"{,!(node_modules|venv)/**/}*.{js,jsx,ts,tsx}\"",
     "b:api": "NODE_ENV=production bun run api/server/index.js",
     "b:api-inspect": "NODE_ENV=production bun --inspect run api/server/index.js",

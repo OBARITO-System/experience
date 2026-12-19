@@ -20,8 +20,11 @@ import { ArchivedChatsModal } from '~/components/Nav/SettingsTabs/General/Archiv
 import { filesDialogTriggerAtom, showFilesDialogAtom } from '~/store/filesDialog';
 import useDirection, { inlineSide } from '~/hooks/Nav/useDirection';
 import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
+import ObaritoMenuItems from '~/components/obarito/MenuItems';
+import ObaritoKnowledge from '~/components/obarito/Knowledge';
 import { useEventSetupAccess } from '~/data-provider/Events';
 import { ACTIVITY_PATH } from '~/components/Workspace/paths';
+import ObaritoAccount from '~/components/obarito/Account';
 import { useGetStartupConfig } from '~/data-provider';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { openInNewTab, policyUrls } from '~/utils';
@@ -117,6 +120,8 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
   const setFilesDialogTrigger = useSetAtom(filesDialogTriggerAtom);
   const setShowShortcutsDialog = useSetRecoilState(store.showShortcutsDialog);
   const [showArchived, setShowArchived] = useState(false);
+  const [showKnowledge, setShowKnowledge] = useState(false);
+  const [showObaritoAccount, setShowObaritoAccount] = useState(false);
   /** Asked once the menu has opened, and only where the deployment has events on. */
   const [opened, setOpened] = useState(false);
   const navigate = useNavigate();
@@ -199,6 +204,11 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
           }
         />
         <Menu.MenuSeparator className="bg-surface-hover -mx-1 my-1 h-px border-0" />
+        <ObaritoMenuItems
+          config={startupConfig}
+          onAccount={() => setShowObaritoAccount(true)}
+          onKnowledge={() => setShowKnowledge(true)}
+        />
         <HelpSubmenu
           helpAndFaqURL={startupConfig?.helpAndFaqURL}
           termsOfServiceURL={termsOfServiceUrl}
@@ -262,6 +272,20 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
         <ArchivedChatsModal
           open={showArchived}
           onOpenChange={setShowArchived}
+          triggerRef={accountSettingsButtonRef}
+        />
+      )}
+      {showKnowledge && (
+        <ObaritoKnowledge
+          open={showKnowledge}
+          onOpenChange={setShowKnowledge}
+          triggerRef={accountSettingsButtonRef}
+        />
+      )}
+      {showObaritoAccount && (
+        <ObaritoAccount
+          open={showObaritoAccount}
+          onOpenChange={setShowObaritoAccount}
           triggerRef={accountSettingsButtonRef}
         />
       )}

@@ -1,0 +1,166 @@
+jest.mock('@librechat/api', () => ({
+  tenantContextMiddleware: (req, _res, next) => next(),
+}));
+jest.mock('librechat-data-provider', () => ({ SystemRoles: { USER: 'USER' } }));
+
+const created = {
+  _id: { toString: () => 'mongo-user' },
+  id: 'mongo-user',
+  provider: 'platform',
+  idOnTheSource: 'identity-1',
+  tenantId: 'tenant-1',
+};
+const mockFindUser = jest.fn();
+const mockCreateUserIfAbsent = jest.fn();
+jest.mock('~/models', () => ({
+  findUser: (...args) => mockFindUser(...args),
+  createUserIfAbsent: (...args) => mockCreateUserIfAbsent(...args),
+}));
+
+const { createSessionMiddleware, parseActor, stripIdentityHeaders } = require('./session');
+
+const config = {
+  platform: {
+    origin: 'https://platform.obarito.test',
+    meUrl: 'https://platform.obarito.test/v1/me',
+    timeoutMs: 1000,
+  },
+};
+
+const actor = {
+  id: 'identity-1',
+  tenantId: 'tenant-1',
+  accountId: 'account-1',
+  displayName: 'Test Person',
+  locale: 'en',
+  status: 'active',
+  version: 1,
+  scopes: ['inference:answer'],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+};
+
+describe('OBARITO Platform session', () => {
+  beforeEach(() => {
+    mockFindUser.mockReset();
+    mockCreateUserIfAbsent.mockReset();
+    mockFindUser.mockResolvedValue(created);
+  });
+
+  it('accepts only the server session actor and strips client identity headers', () => {
+    expect(parseActor(actor)).toEqual({
+      identityId: actor.id,
+      tenantId: actor.tenantId,
+      accountId: actor.accountId,
+      displayName: actor.displayName,
+      locale: actor.locale,
+      status: actor.status,
+      version: actor.version,
+      scopes: actor.scopes,
+    });
+    expect(parseActor({ ...actor, tenantId: undefined })).toBeUndefined();
+    expect(parseActor({ ...actor, scopes: undefined })).toBeUndefined();
+    const headers = { 'x-tenant-id': 'forged', cookie: 'other=value' };
+    stripIdentityHeaders(headers);
+    expect(headers).toEqual({ cookie: 'other=value' });
+  });
+
+  it('validates the Platform cookie and projects a tenant-scoped user', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => actor,
+    });
+    const middleware = createSessionMiddleware({ config, fetcher });
+    const req = {
+      headers: { cookie: 'obarito_session=server-cookie', 'x-tenant-id': 'forged' },
+    };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await middleware(req, res, (error) => {
+      expect(error).toBeUndefined();
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetcher).toHaveBeenCalledWith(
+      config.platform.meUrl,
+      expect.objectContaining({
+        headers: { accept: 'application/json', cookie: 'obarito_session=server-cookie' },
+      }),
+    );
+    expect(req.obaritoActor).toMatchObject({ identityId: actor.id, tenantId: actor.tenantId });
+    expect(req.user.id).toBe('mongo-user');
+    expect(req.user.email).toBe('');
+    expect(req.authStrategy).toBe('platform');
+    expect(req.headers).not.toHaveProperty('x-tenant-id');
+  });
+
+  it('provisions by Platform subject without trusting email or client identity', async () => {
+    mockFindUser.mockResolvedValueOnce(null).mockResolvedValueOnce(created);
+    mockCreateUserIfAbsent.mockResolvedValue({ ok: true, value: created });
+    const middleware = createSessionMiddleware({
+      config,
+      fetcher: jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => actor,
+      }),
+    });
+    await middleware(
+      { headers: { cookie: 'obarito_session=server-cookie' } },
+      { status: jest.fn().mockReturnThis(), json: jest.fn() },
+      jest.fn(),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mockCreateUserIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'platform',
+        idOnTheSource: actor.id,
+        tenantId: actor.tenantId,
+        email: expect.stringMatching(/@experience\.obarito\.invalid$/),
+      }),
+    );
+  });
+
+  it('accepts the server-resolved Platform session on the internal endpoint call', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => actor,
+    });
+    const middleware = createSessionMiddleware({ config, fetcher });
+    const req = { headers: { authorization: 'Bearer internal-session' } };
+    await middleware(req, { status: jest.fn().mockReturnThis(), json: jest.fn() }, jest.fn());
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fetcher).toHaveBeenCalledWith(
+      config.platform.meUrl,
+      expect.objectContaining({
+        headers: { accept: 'application/json', cookie: 'obarito_session=internal-session' },
+      }),
+    );
+  });
+
+  it('fails closed when Platform rejects or cannot validate the session', async () => {
+    const middleware = createSessionMiddleware({
+      config,
+      fetcher: jest.fn().mockResolvedValue({ ok: false, status: 401 }),
+    });
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await middleware({ headers: { cookie: 'obarito_session=bad' } }, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({ code: 'PLATFORM_SESSION_REQUIRED' });
+  });
+
+  it('reports an inactive Platform identity as revocation before availability', async () => {
+    const middleware = createSessionMiddleware({
+      config,
+      fetcher: jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...actor, status: 'disabled' }),
+      }),
+    });
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await middleware({ headers: { cookie: 'obarito_session=revoked' } }, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({ code: 'PLATFORM_SESSION_REVOKED' });
+  });
+});

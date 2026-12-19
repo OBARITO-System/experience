@@ -7,6 +7,7 @@ const {
   tenantContextMiddleware,
   isTwoFactorEnrollmentRequired,
 } = require('@librechat/api');
+const obarito = require('~/server/obarito/auth');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -15,6 +16,9 @@ const hasPassportStrategy = (strategy) =>
 // but if the user is authenticated, it will set the user object
 // and establish tenant ALS context.
 const optionalJwtAuth = (req, res, next) => {
+  if (obarito.optionalPlatform(req, res, next)) {
+    return;
+  }
   const cookieHeader = req.headers.cookie;
   const tokenProvider = cookieHeader ? cookies.parse(cookieHeader).token_provider : null;
   const useOpenIdJwt =

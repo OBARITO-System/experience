@@ -254,3 +254,22 @@ Run focused Jest tests from the owning workspace, not the entire monorepo. Prefe
 spies over mocked internals; use `mongodb-memory-server` for database queries and the real MCP SDK
 for MCP behavior. Mock only external HTTP APIs or uncontrollable services. For frontend tests use
 the component's colocated `__tests__` and `test/layout-test-utils` where applicable.
+
+## Public development reporting
+
+OBARITO-System and ZeePlus-Tech repositories maintain a curated public development record.
+Use Gist `5a6ea24e973518f1da3ba951b1ba0962` for OBARITO's public updates and store this
+repository's records in `experience.json`.
+
+After meaningful implementation and verification milestones, future agents must publish a
+concise, approved public development report. Report only approved public achievements: never
+disclose credentials, private URLs, confidential architecture, internal infrastructure,
+security-sensitive details, raw logs, or financial or commercial strategy.
+
+Before publishing, fetch the latest Gist content. Append or merge records by exact `updateId`,
+preserving every existing record and every unrelated file. Repeated submissions must not duplicate
+or remove entries. Use `schemaVersion: 1` and the public update shape with `project`,
+`component`, `date`, `title`, `summary`, `improvements`, exact public `sourceCommit`, and
+`verificationStatus`. Use only `planned`, `implemented`, `fixture-verified`, `branch-verified`,
+`verified`, `blocked`, or `specification`. Source commits must be exact and public; do not infer
+delivery from a commit, CI success, or deployment.

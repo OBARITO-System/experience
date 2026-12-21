@@ -260,7 +260,7 @@ describe('OBARITO inference adapter', () => {
     expect(validResult(base, 'run-2', config)).toBeUndefined();
   });
 
-  it('accepts monotonic lifecycle events and exposes the completed proposal once', async () => {
+  it('advances through text deltas and exposes the completed proposal once', async () => {
     const completed = {
       schemaVersion: '1.0.0',
       runId: 'run-1',
@@ -281,6 +281,15 @@ describe('OBARITO inference adapter', () => {
         seq: 1,
         eventId: 'event-1',
         runId: 'run-1',
+        kind: 'text_delta',
+        at: '2026-01-01T00:00:00.500Z',
+        payload: { runId: 'run-1', delta: 'Answer' },
+      },
+      {
+        schemaVersion: '1.0.0',
+        seq: 2,
+        eventId: 'event-2',
+        runId: 'run-1',
         kind: 'completed',
         at: '2026-01-01T00:00:01Z',
         payload: completed,
@@ -297,7 +306,75 @@ describe('OBARITO inference adapter', () => {
       }),
     };
     const result = await readEvents(response, 'run-1', { seq: -1 }, 1_000_000);
-    expect(result.state).toEqual({ seq: 1, eventId: 'event-1' });
+    expect(result.state).toEqual({ seq: 2, eventId: 'event-2' });
     expect(result.terminal.payload).toEqual(completed);
+  });
+
+  it.each(['failed', 'cancelled'])('preserves the %s terminal event', async (kind) => {
+    const event = {
+      schemaVersion: '1.0.0',
+      seq: 0,
+      eventId: `event-${kind}`,
+      runId: 'run-1',
+      kind,
+      at: '2026-01-01T00:00:00Z',
+      payload: kind === 'cancelled' ? { runId: 'run-1' } : { code: 'PROVIDER_UNAVAILABLE' },
+    };
+    const response = {
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          controller.close();
+        },
+      }),
+    };
+
+    await expect(readEvents(response, 'run-1')).resolves.toMatchObject({
+      state: { seq: 0, eventId: `event-${kind}` },
+      terminal: event,
+    });
+  });
+
+  it.each([
+    ['unknown kind', { kind: 'tool_call' }],
+    ['wrong run', { runId: 'run-2' }],
+    ['non-monotonic sequence', { seq: 0 }],
+    ['missing event ID', { eventId: undefined }],
+    ['wrong schema', { schemaVersion: '2.0.0' }],
+    ['invalid timestamp', { at: 'not-a-timestamp' }],
+  ])('rejects an event with %s', async (_label, override) => {
+    const event = {
+      schemaVersion: '1.0.0',
+      seq: 1,
+      eventId: 'event-1',
+      runId: 'run-1',
+      kind: 'text_delta',
+      at: '2026-01-01T00:00:00Z',
+      payload: { runId: 'run-1', delta: 'Answer' },
+      ...override,
+    };
+    const response = {
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+          controller.close();
+        },
+      }),
+    };
+
+    await expect(readEvents(response, 'run-1', { seq: 0 })).rejects.toThrow('invalid event stream');
+  });
+
+  it('rejects malformed event data', async () => {
+    const response = {
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"schemaVersion":\n\n'));
+          controller.close();
+        },
+      }),
+    };
+
+    await expect(readEvents(response, 'run-1')).rejects.toThrow();
   });
 });

@@ -23,7 +23,7 @@ const {
 const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
 const RESULT_VERSION = 1;
-const EVENT_KINDS = new Set(['started', 'completed', 'failed', 'cancelled']);
+const EVENT_KINDS = new Set(['started', 'text_delta', 'completed', 'failed', 'cancelled']);
 
 const safeError = (res, status, code) =>
   res.status(status).json({ error: { code, type: 'about:blank' } });

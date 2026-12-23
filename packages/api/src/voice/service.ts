@@ -132,6 +132,31 @@ export interface VoiceClaim {
   callbackPath: string;
 }
 
+export interface VoiceService {
+  create: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<VoiceResult<VoiceSessionCreated>>;
+  status: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<VoiceResult<VoiceSessionView>>;
+  stop: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<VoiceResult<VoiceSessionView & { generationStopped: boolean }>>;
+  cancel: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<VoiceResult<VoiceSessionView>>;
+  claim: (sessionId: string) => Promise<VoiceResult<VoiceClaim>>;
+  callback: (
+    sessionId: string,
+    revision: number,
+    event: 'ready',
+  ) => Promise<VoiceResult<VoiceSessionView>>;
+}
+
 const ACTIVE: ConversationVoiceStatus[] = ['created', 'handing_off', 'active'];
 
 const failure = (code: VoiceErrorCode, status: number) => ({
@@ -158,7 +183,7 @@ const validTarget = (target: VoiceTarget): boolean =>
   Number.isSafeInteger(target.generationCreatedAt) &&
   target.generationCreatedAt >= 0;
 
-export function createVoiceService(deps: VoiceServiceDeps) {
+export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
   const now = deps.now ?? Date.now;
   const id = deps.id ?? randomUUID;
 
@@ -281,6 +306,7 @@ export function createVoiceService(deps: VoiceServiceDeps) {
       sessionId: id(),
       userId: actor.userId,
       actorId: actor.actorId,
+      actorScopes: [...actor.scopes],
       tenantId: actor.tenantId,
       conversationId: target.conversationId,
       generationCreatedAt: target.generationCreatedAt,

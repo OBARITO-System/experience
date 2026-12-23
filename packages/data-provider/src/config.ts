@@ -3776,6 +3776,35 @@ const sttSchema = z.object({
   azureOpenAI: sttAzureOpenAISchema.optional(),
 });
 
+const livekitProviderSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().min(1).optional(),
+  language: z.string().min(1).optional(),
+});
+
+const livekitSchema = z.object({
+  enabled: z.boolean().optional(),
+  agentName: z.string().min(1).max(128).optional(),
+  tokenTtl: z.string().regex(/^\d+[smh]$/).optional(),
+  maxSessionDuration: z.number().int().min(60).max(7200).optional(),
+  stt: livekitProviderSchema.optional(),
+  tts: livekitProviderSchema
+    .extend({
+      voice: z.string().min(1).optional(),
+      voices: z.array(z.string().min(1)).max(64).optional(),
+    })
+    .optional(),
+  turnDetection: z
+    .object({
+      model: z.string().min(1).optional(),
+      minEndpointingDelay: z.number().min(0).max(60).optional(),
+      maxEndpointingDelay: z.number().min(0).max(120).optional(),
+    })
+    .optional(),
+});
+
+export type TLiveKitConfig = z.infer<typeof livekitSchema>;
+
 /**
  * The speech providers a schema actually configures. `allowedAddresses` is transport
  * policy rather than a provider, and a provider key present but empty configures
@@ -5126,6 +5155,8 @@ export type TStartupConfig = {
   sharedLinksEnabled: boolean;
   sessionHandoff?: true;
   publicSharedLinksEnabled: boolean;
+  /** A LiveKit session route is available and correctly configured. */
+  livekitEnabled?: boolean;
   /** Whether shared links snapshot conversation files (gates the per-link "share files" checkbox). */
   sharedLinksSnapshotFilesEnabled?: boolean;
   /** Effective default timing for when conversation titles become fetchable.
@@ -6398,6 +6429,7 @@ export const configSchema = z.object({
     .object({
       tts: ttsSchema.optional(),
       stt: sttSchema.optional(),
+      livekit: livekitSchema.optional(),
       speechTab: speechTab.optional(),
     })
     .optional(),
@@ -6927,6 +6959,8 @@ export enum CacheKeys {
    * Key for admin panel OAuth exchange codes (one-time-use, short TTL).
    */
   ADMIN_OAUTH_EXCHANGE = 'ADMIN_OAUTH_EXCHANGE',
+  /** Retained LiveKit session records and create-idempotency bindings. */
+  LIVEKIT_SESSION = 'LIVEKIT_SESSION',
   /**
    * Key for pending WebAuthn (passkey) ceremony challenges (one-time-use, short TTL).
    */

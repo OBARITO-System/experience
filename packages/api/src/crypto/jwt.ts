@@ -6,6 +6,7 @@ export const AGENT_TRIGGER_SCOPE = 'agent_trigger';
 type AgentTriggerRequest = {
   headers?: Record<string, string | string[] | undefined>;
   _isAgentTrigger?: boolean;
+  body?: unknown;
 };
 
 /**
@@ -52,6 +53,7 @@ export const exemptAgentTriggerFromIpLimiter = (req?: AgentTriggerRequest): bool
   typeof req?._isAgentTrigger === 'boolean' ? req._isAgentTrigger : isAgentTriggerRequest(req);
 
 export const FIXED_SCHEDULE_SCOPE = 'fixed_schedule_v1';
+export const VOICE_SESSION_SCOPE = 'voice_session_v1';
 export const FIXED_SCHEDULE_DISPATCH_PATH = '/api/agents/chat/fixed/dispatch';
 
 function fixedScheduleKey(secret: string): string {
@@ -109,11 +111,124 @@ export function verifyFixedScheduleToken(
   }
 }
 
+export type VoiceCallbackPrincipal = {
+  userId: string;
+  tenantId?: string;
+  sessionId: string;
+  conversationId: string;
+  revision: number;
+};
+
+/** A call-scoped worker bearer that cannot authorize unrelated agent routes or conversations. */
+export function generateVoiceCallbackToken(
+  principal: VoiceCallbackPrincipal,
+  expiresIn = '30m',
+): string {
+  return jwt.sign(
+    {
+      id: principal.userId,
+      tenantId: principal.tenantId ?? null,
+      scope: VOICE_SESSION_SCOPE,
+      sessionId: principal.sessionId,
+      conversationId: principal.conversationId,
+      revision: principal.revision,
+    },
+    process.env.JWT_SECRET!,
+    { expiresIn, algorithm: 'HS256' },
+  );
+}
+
+export function verifyVoiceCallbackToken(
+  token: string,
+  expected: VoiceCallbackPrincipal,
+): boolean {
+  const payload = readVoiceCallbackToken(token);
+  return (
+    payload != null &&
+    payload.userId === expected.userId &&
+    payload.tenantId === expected.tenantId &&
+    payload.sessionId === expected.sessionId &&
+    payload.conversationId === expected.conversationId &&
+    payload.revision === expected.revision
+  );
+}
+
+export function readVoiceCallbackToken(token: string): VoiceCallbackPrincipal | null {
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ['HS256'] });
+    if (
+      typeof payload !== 'object' ||
+      payload.scope !== VOICE_SESSION_SCOPE ||
+      typeof payload.id !== 'string' ||
+      (payload.tenantId != null && typeof payload.tenantId !== 'string') ||
+      typeof payload.sessionId !== 'string' ||
+      typeof payload.conversationId !== 'string' ||
+      !Number.isSafeInteger(payload.revision)
+    ) {
+      return null;
+    }
+    return {
+      userId: payload.id,
+      ...(payload.tenantId != null && { tenantId: payload.tenantId }),
+      sessionId: payload.sessionId,
+      conversationId: payload.conversationId,
+      revision: payload.revision,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function allowsVoiceSessionBearer(
+  req: AgentTriggerRequest & { method?: string; originalUrl?: string; url?: string },
+  payload?: Record<string, unknown>,
+): boolean {
+  if (req.method !== 'POST') return false;
+  try {
+    const path = new URL(req.originalUrl ?? req.url ?? '', 'http://localhost').pathname.replace(
+      /\/$/,
+      '',
+    );
+    const callbackPath = `/sessions/${encodeURIComponent(String(payload?.sessionId ?? ''))}/generation`;
+    if (
+      path.endsWith(`/api/voice${callbackPath}`) ||
+      path.endsWith(`/api/obarito/v1/voice${callbackPath}`)
+    ) {
+      return typeof payload?.sessionId === 'string';
+    }
+    if (
+      !path.endsWith('/api/agents/chat') &&
+      !path.endsWith('/api/agents/chat/agents') &&
+      !path.endsWith('/api/agents/chat/abort')
+    ) {
+      return false;
+    }
+    const body = (req as { body?: unknown }).body;
+    if (body == null || typeof body !== 'object' || Array.isArray(body)) return false;
+    const conversationId =
+      'conversationId' in body && typeof body.conversationId === 'string'
+        ? body.conversationId
+        : 'streamId' in body && typeof body.streamId === 'string'
+          ? body.streamId
+          : undefined;
+    return (
+      typeof payload?.sessionId === 'string' &&
+      Number.isSafeInteger(payload.revision) &&
+      typeof payload.conversationId === 'string' &&
+      conversationId === payload.conversationId
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Trigger bearers have disjoint route allowlists. */
 export function allowsTriggerBearer(
   scope: unknown,
   req: AgentTriggerRequest & { method?: string; originalUrl?: string; url?: string },
+  payload?: Record<string, unknown>,
 ): boolean {
+  if (scope === VOICE_SESSION_SCOPE) return allowsVoiceSessionBearer(req, payload);
   if (scope !== AGENT_TRIGGER_SCOPE && scope !== FIXED_SCHEDULE_SCOPE) return true;
   if (req.method !== 'POST' || req.headers?.['x-lc-agent-trigger'] !== '1') return false;
   try {

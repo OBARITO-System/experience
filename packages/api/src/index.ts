@@ -155,6 +155,7 @@ export * from './shared-links/publication';
 export * from './shared-links/session';
 /* Stream */
 export * from './stream';
+export * from './livekit';
 /* Diagnostics */
 export { memoryDiagnostics } from './utils/memory';
 /* RUM */

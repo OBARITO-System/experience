@@ -854,6 +854,10 @@ export const getAllEffectivePermissions = (resourceType: ResourceType) =>
 export const graphToken = (scopes: string) =>
   `${BASE_URL}/api/auth/graph-token?scopes=${encodeURIComponent(scopes)}`;
 
+export const voiceSessions = () => `${BASE_URL}/api/voice/sessions`;
+export const voiceSession = (sessionId: string) =>
+  `${voiceSessions()}/${encodeURIComponent(sessionId)}`;
+
 export const sharePointDownload = (driveId: string, itemId: string) =>
   `${BASE_URL}/api/auth/sharepoint-download?${new URLSearchParams({ driveId, itemId })}`;
 

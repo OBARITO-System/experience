@@ -8,6 +8,7 @@ const {
   allowsTriggerBearer,
   selectTriggerJwtKey,
   continueAfterBearerRetirement,
+  VOICE_SESSION_SCOPE,
 } = require('@librechat/api');
 const { getUserById, updateUser } = require('~/models');
 const getLogStores = require('~/cache/getLogStores');
@@ -23,7 +24,7 @@ const jwtLogin = () =>
     },
     async (req, payload, done) => {
       try {
-        if (!allowsTriggerBearer(payload?.scope, req)) {
+        if (!allowsTriggerBearer(payload?.scope, req, payload)) {
           done(null, false, { message: 'Agent trigger token is not valid for this endpoint' });
           return;
         }
@@ -40,6 +41,13 @@ const jwtLogin = () =>
           return;
         }
         if (user) {
+          if (
+            payload?.scope === VOICE_SESSION_SCOPE &&
+            (payload.tenantId ?? undefined) !== (user.tenantId?.toString?.() ?? user.tenantId)
+          ) {
+            done(null, false, { message: 'Voice session token is not valid for this tenant' });
+            return;
+          }
           return await continueAfterBearerRetirement(
             user,
             { issuedAt: payload?.iat, issuedAtMs: payload?.issuedAtMs },

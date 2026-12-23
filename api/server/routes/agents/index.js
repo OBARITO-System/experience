@@ -37,6 +37,8 @@ const {
   authorizeAssistantResume,
   createReplayWriter,
   activateReplay,
+  createVoiceSessionRequestFence,
+  createVoiceSessionStore,
 } = require('@librechat/api');
 const {
   bindProtectedTelemetry,
@@ -128,6 +130,7 @@ async function sendJoblessStatus(req, res, conversationId) {
 }
 
 const router = express.Router();
+const voiceSessionFence = createVoiceSessionRequestFence(createVoiceSessionStore());
 
 /**
  * Open Responses API routes (API key authentication handled in route file)
@@ -154,6 +157,7 @@ router.use('/v1', openai);
 
 router.use('/chat', protectChatReplayTelemetry);
 router.use(requireJwtAuth);
+router.use(voiceSessionFence);
 // Capture the short-lived trigger identity immediately after authentication. Downstream
 // middleware reads this stable decision instead of re-verifying an expired token.
 router.use((req, _res, next) => {

@@ -742,6 +742,19 @@ registration:
 #     allowedAddresses:
 #       - 'localhost:8000'
 #       - '127.0.0.1:8000'
+#   livekit:
+#     enabled: true
+#     agentName: 'librechat-voice'
+#     tokenTtl: '5m'
+#     maxSessionDuration: 1800
+#     # Provider names are consumed by the server-side voice worker; no vendor secrets belong here.
+#     stt:
+#       provider: ''
+#       model: ''
+#     tts:
+#       provider: ''
+#       model: ''
+#       voice: ''
 
 # OCR (Mistral / Mistral-compatible) outbound requests to `ocr.baseURL` are SSRF-guarded at
 # connect time with the same default-deny for private targets. To point OCR at a private or

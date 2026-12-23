@@ -8,6 +8,10 @@ import {
   generateAgentTriggerToken,
   generateShortLivedToken,
   isAgentTriggerRequest,
+  allowsTriggerBearer,
+  generateVoiceCallbackToken,
+  VOICE_SESSION_SCOPE,
+  verifyVoiceCallbackToken,
 } from './jwt';
 
 function request(token: string, marker = true) {
@@ -77,6 +81,51 @@ describe('agent trigger identity', () => {
     ).toBe(false);
     expect(
       verifyFixedScheduleToken(fixed, { id: principal.userId, tenantId: 'other' }, 'body'),
+    ).toBe(false);
+  });
+
+  it('binds voice callbacks to one session, route and conversation', () => {
+    const principal = {
+      userId: 'user-1',
+      tenantId: 'tenant-1',
+      sessionId: 'session-1',
+      conversationId: 'conversation-1',
+      revision: 3,
+    };
+    const token = generateVoiceCallbackToken(principal);
+    const payload = jwt.verify(token, 'test-secret') as Record<string, unknown>;
+
+    expect(payload).toMatchObject({ scope: VOICE_SESSION_SCOPE, sessionId: principal.sessionId });
+    expect(verifyVoiceCallbackToken(token, principal)).toBe(true);
+    expect(verifyVoiceCallbackToken(token, { ...principal, revision: 4 })).toBe(false);
+    expect(
+      allowsTriggerBearer(
+        VOICE_SESSION_SCOPE,
+        {
+          method: 'POST',
+          originalUrl: '/api/agents/chat/agents',
+          body: { conversationId: principal.conversationId },
+        },
+        payload,
+      ),
+    ).toBe(true);
+    expect(
+      allowsTriggerBearer(
+        VOICE_SESSION_SCOPE,
+        {
+          method: 'POST',
+          originalUrl: '/api/agents/chat/agents',
+          body: { conversationId: 'other-conversation' },
+        },
+        payload,
+      ),
+    ).toBe(false);
+    expect(
+      allowsTriggerBearer(
+        VOICE_SESSION_SCOPE,
+        { method: 'POST', originalUrl: '/api/admin/users', body: {} },
+        payload,
+      ),
     ).toBe(false);
   });
 });

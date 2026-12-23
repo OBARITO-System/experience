@@ -34,6 +34,7 @@ const {
   withSafePolicyLinks,
   resolveCompactionCapabilities,
   resolveHandoffCapability,
+  isLiveKitEnabled,
 } = require('@librechat/api');
 const {
   DEFAULT_MCP_APP_CSP_LIMITS,
@@ -171,6 +172,7 @@ function buildPostLoginPayload(appConfig) {
     helpAndFaqURL: process.env.HELP_AND_FAQ_URL || 'https://librechat.ai',
     sharedLinksEnabled,
     publicSharedLinksEnabled,
+    livekitEnabled: isLiveKitEnabled(appConfig?.speech?.livekit),
     openidReuseTokens,
     archiveFileKeys: getArchiveFileKeys(process.env),
     ragEnabled: isRagEnabled(process.env.RAG_API_URL),

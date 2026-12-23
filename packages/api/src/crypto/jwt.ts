@@ -138,10 +138,7 @@ export function generateVoiceCallbackToken(
   );
 }
 
-export function verifyVoiceCallbackToken(
-  token: string,
-  expected: VoiceCallbackPrincipal,
-): boolean {
+export function verifyVoiceCallbackToken(token: string, expected: VoiceCallbackPrincipal): boolean {
   const payload = readVoiceCallbackToken(token);
   return (
     payload != null &&
@@ -205,12 +202,12 @@ function allowsVoiceSessionBearer(
     }
     const body = (req as { body?: unknown }).body;
     if (body == null || typeof body !== 'object' || Array.isArray(body)) return false;
-    const conversationId =
-      'conversationId' in body && typeof body.conversationId === 'string'
-        ? body.conversationId
-        : 'streamId' in body && typeof body.streamId === 'string'
-          ? body.streamId
-          : undefined;
+    let conversationId: string | undefined;
+    if ('conversationId' in body && typeof body.conversationId === 'string') {
+      conversationId = body.conversationId;
+    } else if ('streamId' in body && typeof body.streamId === 'string') {
+      conversationId = body.streamId;
+    }
     return (
       typeof payload?.sessionId === 'string' &&
       Number.isSafeInteger(payload.revision) &&

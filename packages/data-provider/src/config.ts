@@ -3785,7 +3785,10 @@ const livekitProviderSchema = z.object({
 const livekitSchema = z.object({
   enabled: z.boolean().optional(),
   agentName: z.string().min(1).max(128).optional(),
-  tokenTtl: z.string().regex(/^\d+[smh]$/).optional(),
+  tokenTtl: z
+    .string()
+    .regex(/^\d+[smh]$/)
+    .optional(),
   maxSessionDuration: z.number().int().min(60).max(7200).optional(),
   stt: livekitProviderSchema.optional(),
   tts: livekitProviderSchema

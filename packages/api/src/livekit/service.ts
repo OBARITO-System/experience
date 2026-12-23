@@ -175,10 +175,7 @@ export function createVoiceSessionService(deps: VoiceSessionServiceDeps): VoiceS
       deps.getConvoOwnership(principal.userId, requested, principal.tenantId),
       deps.jobs.getJob(requested),
     ]);
-    if (
-      ownership &&
-      (ownership.tenantId || undefined) !== (principal.tenantId || undefined)
-    ) {
+    if (ownership && (ownership.tenantId || undefined) !== (principal.tenantId || undefined)) {
       throw new VoiceSessionError(
         'VOICE_SESSION_FORBIDDEN',
         403,
@@ -209,7 +206,9 @@ export function createVoiceSessionService(deps: VoiceSessionServiceDeps): VoiceS
     return {
       conversationId: requested,
       job:
-        job && (job.status === 'running' || job.status === 'requires_action') && isOwned(job, principal)
+        job &&
+        (job.status === 'running' || job.status === 'requires_action') &&
+        isOwned(job, principal)
           ? job
           : null,
     };
@@ -259,8 +258,7 @@ export function createVoiceSessionService(deps: VoiceSessionServiceDeps): VoiceS
         input.conversationId,
       );
       const timestamp = now();
-      const maxSessionDuration =
-        input.config.maxSessionDuration ?? DEFAULT_MAX_SESSION_DURATION;
+      const maxSessionDuration = input.config.maxSessionDuration ?? DEFAULT_MAX_SESSION_DURATION;
       const sessionId = uuid();
       const record: VoiceSessionRecord = {
         sessionId,
@@ -315,11 +313,7 @@ export function createVoiceSessionService(deps: VoiceSessionServiceDeps): VoiceS
   async function claim(sessionId: string) {
     const owner = await deps.lock.acquire(`voice:session:${sessionId}`, CREATE_LOCK_TTL_MS);
     if (!owner) {
-      throw new VoiceSessionError(
-        'VOICE_SESSION_CONFLICT',
-        409,
-        'Voice session is being updated',
-      );
+      throw new VoiceSessionError('VOICE_SESSION_CONFLICT', 409, 'Voice session is being updated');
     }
     try {
       const record = await read(sessionId);

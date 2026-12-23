@@ -19,7 +19,11 @@ type VoiceRequest = Omit<Request, 'config' | 'user'> & {
   };
 };
 
-const conversationIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9:_-]+$/);
+const conversationIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9:_-]+$/);
 const sessionIdSchema = z.string().uuid();
 const createSchema = z
   .object({
@@ -148,9 +152,7 @@ export function createVoiceSessionHandlers(service: Service) {
         res.status(401).json({ code: 'VOICE_WORKER_UNAUTHORIZED' });
         return;
       }
-      const parsed = sessionIdSchema.safeParse(
-        req.body?.sessionId ?? req.params.sessionId,
-      );
+      const parsed = sessionIdSchema.safeParse(req.body?.sessionId ?? req.params.sessionId);
       if (!parsed.success) {
         res.status(400).json({ code: 'VOICE_SESSION_INVALID_ID' });
         return;
@@ -181,11 +183,7 @@ export function createVoiceSessionHandlers(service: Service) {
 }
 
 export function createVoiceSessionRequestFence(store: VoiceSessionStore) {
-  return async (
-    req: Request,
-    res: Response,
-    next: (error?: unknown) => void,
-  ): Promise<void> => {
+  return async (req: Request, res: Response, next: (error?: unknown) => void): Promise<void> => {
     const token = bearer(req);
     if (!token) return next();
     const callback = readVoiceCallbackToken(token);

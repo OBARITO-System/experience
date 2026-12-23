@@ -62,7 +62,8 @@ describe('voice session routes', () => {
     ['post', '/api/voice/sessions/session-1/cancel'],
     ['post', '/api/voice/sessions/session-1/generation'],
   ])('requires authentication for %s %s', async (method, path) => {
-    await request(app)[method](path).send({}).expect(401);
+    const response = await request(app)[method](path).send({});
+    expect(response.status).toBe(401);
   });
 
   it('keeps the worker claim outside JWT authentication', async () => {
@@ -73,16 +74,16 @@ describe('voice session routes', () => {
     expect(mockClaim).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['/api/voice/sessions/session-1/stop'],
-    ['/api/voice/sessions/session-1/cancel'],
-  ])('routes authenticated cancellation through the same stop handler for %s', async (path) => {
-    await request(app)
-      .post(path)
-      .set('x-test-user', 'user-1')
-      .set('x-test-tenant', 'tenant-1')
-      .send({})
-      .expect(200);
-    expect(mockStop).toHaveBeenCalledTimes(1);
-  });
+  it.each([['/api/voice/sessions/session-1/stop'], ['/api/voice/sessions/session-1/cancel']])(
+    'routes authenticated cancellation through the same stop handler for %s',
+    async (path) => {
+      await request(app)
+        .post(path)
+        .set('x-test-user', 'user-1')
+        .set('x-test-tenant', 'tenant-1')
+        .send({})
+        .expect(200);
+      expect(mockStop).toHaveBeenCalledTimes(1);
+    },
+  );
 });

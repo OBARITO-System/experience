@@ -7,6 +7,8 @@ const DEFAULT_MAX_STREAM_BYTES = 2 * 1024 * 1024;
 const DEFAULT_PLATFORM_TIMEOUT_MS = 5000;
 const DEFAULT_SEARCH_PROJECTION_RETRIES = 8;
 const DEFAULT_SEARCH_PROJECTION_DELAY_MS = 500;
+const DEFAULT_VOICE_TOKEN_TTL = '5m';
+const DEFAULT_VOICE_AGENT_NAME = 'obarito-voice';
 const EXPERIENCE_PATHS = {
   signIn: '/login',
   createAccount: '/login?mode=create',
@@ -62,6 +64,46 @@ const required = (env, key) => {
     throw new Error(`Invalid OBARITO experience config: ${key} is required`);
   }
   return value;
+};
+
+const voiceConfig = (env) => {
+  if (!isTrue(env.OBARITO_VOICE_ENABLED)) return;
+  const url = required(env, 'LIVEKIT_URL');
+  const apiKey = required(env, 'LIVEKIT_API_KEY');
+  const apiSecret = required(env, 'LIVEKIT_API_SECRET');
+  const workerSecret = required(env, 'LIVEKIT_WORKER_SECRET');
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('Invalid OBARITO experience config: LIVEKIT_URL must be a URL');
+  }
+  if (
+    !['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol) ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error('Invalid OBARITO experience config: LIVEKIT_URL is invalid');
+  }
+  if (workerSecret.length < 32) {
+    throw new Error(
+      'Invalid OBARITO experience config: LIVEKIT_WORKER_SECRET must contain at least 32 characters',
+    );
+  }
+  const tokenTtl = env.LIVEKIT_TOKEN_TTL?.trim() || DEFAULT_VOICE_TOKEN_TTL;
+  if (!/^\d+(?:s|m|h)$/.test(tokenTtl)) {
+    throw new Error('Invalid OBARITO experience config: LIVEKIT_TOKEN_TTL is invalid');
+  }
+  return {
+    url,
+    apiKey,
+    apiSecret,
+    workerSecret,
+    agentName: env.LIVEKIT_AGENT_NAME?.trim() || DEFAULT_VOICE_AGENT_NAME,
+    tokenTtl,
+  };
 };
 
 const composeOrigins = {
@@ -164,6 +206,7 @@ const getExperienceConfig = (env = process.env) => {
     ...PUBLIC_LINKS,
   };
   const oidc = oidcSettings(env, experienceOrigin);
+  const voice = voiceConfig(env);
 
   return {
     gateway: {
@@ -212,6 +255,7 @@ const getExperienceConfig = (env = process.env) => {
     identity: {
       mode: 'platform-session',
     },
+    voice,
     origin: experienceOrigin,
     platform: {
       origin: platformOrigin,
@@ -269,7 +313,9 @@ const getExperienceConfig = (env = process.env) => {
     oidc,
     public: {
       name: 'OBARITO',
-      voiceEnabled: isTrue(env.OBARITO_VOICE_ENABLED),
+      /** Lifecycle capability is server-owned; browser STT remains disabled. */
+      voiceEnabled: false,
+      voiceLifecycleEnabled: voice != null,
       links,
       auth: {
         guest: true,
@@ -390,4 +436,5 @@ module.exports = {
   getExperienceConfig,
   restrictInterface,
   validateAppConfig,
+  voiceConfig,
 };

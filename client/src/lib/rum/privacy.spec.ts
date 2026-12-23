@@ -354,6 +354,8 @@ it.each([
   '/api/agents/session-handoff/proposals',
   '/app/api/agents/session-handoff/confirmations',
   '/api/agents/session-handoff/receipts/receipt-id',
+  '/api/obarito/v1/voice/sessions',
+  '/app/api/obarito/v1/voice/sessions/conversation-1/1000/stop',
   '/api/admin/events/connections',
   '/api/admin/events/connections/install',
   '/api/schedules/runs/run-123/pause',

@@ -20,6 +20,39 @@ import { IConversation } from '~/types';
 const convoSchema: Schema<IConversation> = new Schema(
   {
     generationWriteEpoch: { type: Number, select: false },
+    voiceSession: {
+      type: new Schema(
+        {
+          schemaVersion: { type: Number, enum: [1], required: true },
+          sessionId: { type: String, required: true },
+          userId: { type: String, required: true },
+          actorId: { type: String, required: true },
+          actorScopes: {
+            type: [String],
+            required: true,
+            validate: {
+              validator: (scopes: unknown[]) => scopes.length <= 16,
+              message: 'Voice actor scope count exceeds 16',
+            },
+          },
+          tenantId: { type: String, required: true },
+          conversationId: { type: String, required: true },
+          generationCreatedAt: { type: Number, required: true },
+          roomName: { type: String, required: true },
+          status: {
+            type: String,
+            enum: ['created', 'handing_off', 'active', 'stopped', 'cancelled'],
+            required: true,
+          },
+          revision: { type: Number, min: 0, required: true },
+          createdAt: { type: Number, required: true },
+          updatedAt: { type: Number, required: true },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+      select: false,
+    },
     conversationId: {
       type: String,
       required: true,

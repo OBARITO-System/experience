@@ -246,6 +246,30 @@ export interface IAgentEventActorSnapshot {
   epoch: number;
 }
 
+export type ConversationVoiceStatus =
+  | 'created'
+  | 'handing_off'
+  | 'active'
+  | 'stopped'
+  | 'cancelled';
+
+/** Lifecycle linkage for one voice handoff; transcript and audio never live here. */
+export interface IConversationVoiceSession {
+  schemaVersion: 1;
+  sessionId: string;
+  userId: string;
+  actorId: string;
+  actorScopes: string[];
+  tenantId: string;
+  conversationId: string;
+  generationCreatedAt: number;
+  roomName: string;
+  status: ConversationVoiceStatus;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface IAgentEventBindingRecord {
   conversationId: string;
   agentId: string;
@@ -276,6 +300,7 @@ export interface PlaygroundPublication {
 
 // @ts-ignore
 export interface IConversation extends Document {
+  voiceSession?: IConversationVoiceSession;
   sessionStarted?: boolean;
   generationWriteEpoch?: number;
   playgroundSequence?: number;

@@ -167,6 +167,7 @@ const agentEventMethods = require('~/models');
 const { getExperienceConfig, validateAppConfig } = require('./obarito/config');
 const { denyAlternateSurfaces, denyDirectOAuth } = require('./obarito/surface');
 const { createInferenceRouter } = require('./obarito/inference');
+const { createVoiceRouter } = require('./obarito/voice');
 const { createPlatformRouter } = require('./obarito/platform');
 const { createSessionMiddleware } = require('./obarito/session');
 const { createKnowledgeRouter } = require('./obarito/knowledge');
@@ -598,6 +599,7 @@ const startServer = async () => {
     app.use('/api', createPlatformRouter({ config: experience }));
     app.use('/api', denyAlternateSurfaces);
     app.use('/api/obarito', createInferenceRouter({ config: experience }));
+    app.use('/api/obarito', createVoiceRouter({ config: experience }));
     app.use('/api/obarito/knowledge', createKnowledgeRouter({ config: experience }));
   }
   app.use('/api', attachAuditPolicy);

@@ -29,6 +29,7 @@ import type {
   IChatProjectDocument,
   IActiveSubagentThreadLease,
   IConversation,
+  IConversationVoiceSession,
   IMessage,
   ISharedLink,
   ISubagentThreadReservation,
@@ -798,6 +799,31 @@ export interface ConversationMethods {
     | 'playgroundSequence'
     | 'playgroundPublication'
   > | null>;
+  getConvoVoiceSession(
+    user: string,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<IConversationVoiceSession | null>;
+  getConvoVoiceSessionById(
+    sessionId: string,
+  ): Promise<IConversationVoiceSession | null>;
+  createConvoVoiceSession(
+    user: string,
+    tenantId: string,
+    conversationId: string,
+    session: IConversationVoiceSession,
+  ): Promise<{ created: boolean; value: IConversationVoiceSession } | null>;
+  transitionConvoVoiceSession(input: {
+    sessionId: string;
+    userId: string;
+    tenantId: string;
+    conversationId: string;
+    generationCreatedAt: number;
+    revision: number;
+    from: IConversationVoiceSession['status'][];
+    to: IConversationVoiceSession['status'];
+    updatedAt: number;
+  }): Promise<IConversationVoiceSession | null>;
   getConvoRetention(
     user: string,
     conversationId: string,
@@ -2552,6 +2578,101 @@ export function createConversationMethods(
       logger.error('[getConvoOwnership] Error checking conversation ownership', error);
       throw new Error('Error checking conversation ownership');
     }
+  }
+
+  async function getConvoVoiceSession(
+    user: string,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<IConversationVoiceSession | null> {
+    const Conversation = mongoose.models.Conversation as Model<IConversation>;
+    const stored = await Conversation.findOne(
+      { user, tenantId, conversationId, ...activeExpirationFilter<IConversation>() },
+      '+voiceSession',
+    ).lean<Pick<IConversation, 'voiceSession'>>();
+    return stored?.voiceSession ?? null;
+  }
+
+  async function getConvoVoiceSessionById(
+    sessionId: string,
+  ): Promise<IConversationVoiceSession | null> {
+    const Conversation = mongoose.models.Conversation as Model<IConversation>;
+    const stored = await Conversation.findOne(
+      { 'voiceSession.sessionId': sessionId, ...activeExpirationFilter<IConversation>() },
+      '+voiceSession',
+    ).lean<Pick<IConversation, 'voiceSession'>>();
+    return stored?.voiceSession ?? null;
+  }
+
+  async function createConvoVoiceSession(
+    user: string,
+    tenantId: string,
+    conversationId: string,
+    session: IConversationVoiceSession,
+  ): Promise<{ created: boolean; value: IConversationVoiceSession } | null> {
+    const Conversation = mongoose.models.Conversation as Model<IConversation>;
+    const scope = {
+      user,
+      tenantId,
+      conversationId,
+      ...activeExpirationFilter<IConversation>(),
+    };
+    const stored = await Conversation.findOneAndUpdate(
+      {
+        ...scope,
+        $or: [
+          { voiceSession: { $exists: false } },
+          { 'voiceSession.generationCreatedAt': { $ne: session.generationCreatedAt } },
+        ],
+      },
+      { $set: { voiceSession: session } },
+      { new: true, projection: '+voiceSession' },
+    ).lean<Pick<IConversation, 'voiceSession'>>();
+    if (stored?.voiceSession) return { created: true, value: stored.voiceSession };
+    const existing = await getConvoVoiceSession(user, tenantId, conversationId);
+    return existing ? { created: false, value: existing } : null;
+  }
+
+  async function transitionConvoVoiceSession({
+    sessionId,
+    userId,
+    tenantId,
+    conversationId,
+    generationCreatedAt,
+    revision,
+    from,
+    to,
+    updatedAt,
+  }: {
+    sessionId: string;
+    userId: string;
+    tenantId: string;
+    conversationId: string;
+    generationCreatedAt: number;
+    revision: number;
+    from: IConversationVoiceSession['status'][];
+    to: IConversationVoiceSession['status'];
+    updatedAt: number;
+  }): Promise<IConversationVoiceSession | null> {
+    const Conversation = mongoose.models.Conversation as Model<IConversation>;
+    const stored = await Conversation.findOneAndUpdate(
+      {
+        user: userId,
+        tenantId,
+        conversationId,
+        'voiceSession.sessionId': sessionId,
+        'voiceSession.generationCreatedAt': generationCreatedAt,
+        'voiceSession.revision': revision,
+        'voiceSession.status': { $in: from },
+        ...activeExpirationFilter<IConversation>(),
+      },
+      {
+        $set: { 'voiceSession.status': to, 'voiceSession.updatedAt': updatedAt },
+        $inc: { 'voiceSession.revision': 1 },
+      },
+      { new: true, projection: '+voiceSession' },
+    ).lean<Pick<IConversation, 'voiceSession'>>();
+    return stored?.voiceSession ?? null;
   }
 
   /**
@@ -5405,6 +5526,10 @@ export function createConversationMethods(
     countActiveSubagentThreadLeases,
     listActiveSubagentThreadLeases,
     getConvoOwnership,
+    getConvoVoiceSession,
+    getConvoVoiceSessionById,
+    createConvoVoiceSession,
+    transitionConvoVoiceSession,
     getConvoRetention,
     getConvoTitle,
     markConvoSeen,

@@ -1,0 +1,443 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  ConversationVoiceStatus,
+  IConversationVoiceSession,
+} from '@librechat/data-schemas';
+import { deriveVoiceRoom } from './token';
+import type { MintedVoiceToken, VoiceTokenConfig } from './token';
+import type { VoiceContinuation } from './continuation';
+
+export type VoiceErrorCode =
+  | 'VOICE_NOT_CONFIGURED'
+  | 'VOICE_REQUEST_INVALID'
+  | 'VOICE_CONVERSATION_FORBIDDEN'
+  | 'VOICE_GENERATION_NOT_ACTIVE'
+  | 'VOICE_GENERATION_REPLACED'
+  | 'VOICE_SESSION_NOT_FOUND'
+  | 'VOICE_SESSION_STALE'
+  | 'VOICE_SESSION_ACTIVE'
+  | 'VOICE_PROVIDER_UNAVAILABLE';
+
+export type VoiceResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: { code: VoiceErrorCode; status: number } };
+
+export interface VoiceActor {
+  userId: string;
+  actorId: string;
+  tenantId: string;
+  scopes: string[];
+}
+
+export interface VoiceTarget {
+  conversationId: string;
+  generationCreatedAt: number;
+}
+
+interface Generation {
+  createdAt: number;
+  userId: string;
+  tenantId?: string;
+  conversationId?: string;
+  status: 'running' | 'requires_action' | 'complete' | 'error' | 'aborted';
+}
+
+interface Conversation {
+  user: string;
+  tenantId?: string;
+  conversationId: string;
+}
+
+export interface VoiceStore {
+  read(
+    userId: string,
+    tenantId: string,
+    conversationId: string,
+  ): Promise<IConversationVoiceSession | null>;
+  readById(sessionId: string): Promise<IConversationVoiceSession | null>;
+  create(
+    userId: string,
+    tenantId: string,
+    conversationId: string,
+    value: IConversationVoiceSession,
+  ): Promise<{ created: boolean; value: IConversationVoiceSession } | null>;
+  transition(input: {
+    sessionId: string;
+    userId: string;
+    tenantId: string;
+    conversationId: string;
+    generationCreatedAt: number;
+    revision: number;
+    from: ConversationVoiceStatus[];
+    to: ConversationVoiceStatus;
+    updatedAt: number;
+  }): Promise<IConversationVoiceSession | null>;
+}
+
+export interface VoiceServiceDeps {
+  config?: VoiceTokenConfig;
+  store: VoiceStore;
+  conversation: (
+    userId: string,
+    tenantId: string,
+    conversationId: string,
+  ) => Promise<Conversation | null>;
+  generation: (conversationId: string) => Promise<Generation | null>;
+  abort: (
+    conversationId: string,
+    generationCreatedAt: number,
+  ) => Promise<{ success: boolean; failureReason?: string }>;
+  mint: (
+    input: {
+      userId: string;
+      actorId: string;
+      tenantId: string;
+      conversationId: string;
+      generationCreatedAt: number;
+      sessionId: string;
+    } & { config: VoiceTokenConfig },
+  ) => Promise<MintedVoiceToken>;
+  continuation?: (
+    session: IConversationVoiceSession,
+  ) => Promise<VoiceContinuation | undefined>;
+  id?: () => string;
+  now?: () => number;
+}
+
+export interface VoiceSessionView {
+  schemaVersion: 1;
+  sessionId: string;
+  conversationId: string;
+  generationCreatedAt: number;
+  status: ConversationVoiceStatus;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VoiceSessionCreated extends VoiceSessionView {
+  token: string;
+  url: string;
+  roomName: string;
+}
+
+export interface VoiceClaim {
+  session: VoiceSessionView;
+  actor: { subjectId: string; tenantId: string; scopes: string[] };
+  intelligence: {
+    citationPolicy: 'preserve';
+    actionPolicy: 'proposal_only';
+    continuation?: VoiceContinuation;
+  };
+  callbackPath: string;
+}
+
+const ACTIVE: ConversationVoiceStatus[] = ['created', 'handing_off', 'active'];
+
+const failure = (code: VoiceErrorCode, status: number) => ({
+  ok: false as const,
+  error: { code, status },
+});
+
+const view = (session: IConversationVoiceSession): VoiceSessionView => ({
+  schemaVersion: 1,
+  sessionId: session.sessionId,
+  conversationId: session.conversationId,
+  generationCreatedAt: session.generationCreatedAt,
+  status: session.status,
+  revision: session.revision,
+  createdAt: session.createdAt,
+  updatedAt: session.updatedAt,
+});
+
+const validTarget = (target: VoiceTarget): boolean =>
+  typeof target.conversationId === 'string' &&
+  target.conversationId.length > 0 &&
+  target.conversationId.length <= 128 &&
+  target.conversationId !== 'new' &&
+  Number.isSafeInteger(target.generationCreatedAt) &&
+  target.generationCreatedAt >= 0;
+
+export function createVoiceService(deps: VoiceServiceDeps) {
+  const now = deps.now ?? Date.now;
+  const id = deps.id ?? randomUUID;
+
+  const targetSession = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<VoiceResult<IConversationVoiceSession>> => {
+    const session = await deps.store.read(actor.userId, actor.tenantId, target.conversationId);
+    if (
+      !session ||
+      session.sessionId.length === 0 ||
+      session.userId !== actor.userId ||
+      session.actorId !== actor.actorId ||
+      session.tenantId !== actor.tenantId ||
+      session.generationCreatedAt !== target.generationCreatedAt
+    ) {
+      return failure('VOICE_SESSION_NOT_FOUND', 404);
+    }
+    return { ok: true, value: session };
+  };
+
+  const authorize = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<
+    | { ok: true; conversation: Conversation; generation: Generation }
+    | Extract<VoiceResult<never>, { ok: false }>
+  > => {
+    if (
+      !actor.userId ||
+      !actor.actorId ||
+      !actor.tenantId ||
+      !Array.isArray(actor.scopes) ||
+      actor.scopes.length === 0 ||
+      actor.scopes.length > 16 ||
+      !actor.scopes.every(
+        (scope) => typeof scope === 'string' && scope.length > 0 && scope.length <= 128,
+      ) ||
+      !actor.scopes.includes('inference:answer') ||
+      !validTarget(target) ||
+      !deps.config
+    ) {
+      return deps.config
+        ? failure('VOICE_REQUEST_INVALID', 400)
+        : failure('VOICE_NOT_CONFIGURED', 503);
+    }
+    const [conversation, generation] = await Promise.all([
+      deps.conversation(actor.userId, actor.tenantId, target.conversationId),
+      deps.generation(target.conversationId),
+    ]);
+    if (
+      !conversation ||
+      conversation.user !== actor.userId ||
+      conversation.tenantId !== actor.tenantId ||
+      conversation.conversationId !== target.conversationId
+    ) {
+      return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
+    }
+    if (
+      !generation ||
+      generation.userId !== actor.userId ||
+      generation.tenantId !== actor.tenantId ||
+      (generation.conversationId != null &&
+        generation.conversationId !== target.conversationId)
+    ) {
+      return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
+    }
+    if (generation.createdAt !== target.generationCreatedAt) {
+      return failure('VOICE_GENERATION_REPLACED', 409);
+    }
+    if (!['running', 'requires_action'].includes(generation.status)) {
+      return failure('VOICE_GENERATION_NOT_ACTIVE', 409);
+    }
+    return { ok: true, conversation, generation };
+  };
+
+  const mintSession = async (
+    actor: VoiceActor,
+    session: IConversationVoiceSession,
+  ): Promise<VoiceResult<VoiceSessionCreated>> => {
+    if (!deps.config) return failure('VOICE_NOT_CONFIGURED', 503);
+    try {
+      const minted = await deps.mint({
+        userId: actor.userId,
+        actorId: actor.actorId,
+        actorScopes: actor.scopes,
+        tenantId: actor.tenantId,
+        conversationId: session.conversationId,
+        generationCreatedAt: session.generationCreatedAt,
+        sessionId: session.sessionId,
+        config: deps.config,
+      });
+      return {
+        ok: true,
+        value: {
+          ...view(session),
+          token: minted.token,
+          url: minted.url,
+          roomName: minted.roomName,
+        },
+      };
+    } catch {
+      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    }
+  };
+
+  const create = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<VoiceResult<VoiceSessionCreated>> => {
+    const authorized = await authorize(actor, target);
+    if (!authorized.ok) return authorized;
+    const current = await deps.store.read(actor.userId, actor.tenantId, target.conversationId);
+    if (current?.generationCreatedAt === target.generationCreatedAt) {
+      return mintSession(actor, current);
+    }
+    const timestamp = now();
+    const session: IConversationVoiceSession = {
+      schemaVersion: 1,
+      sessionId: id(),
+      userId: actor.userId,
+      actorId: actor.actorId,
+      tenantId: actor.tenantId,
+      conversationId: target.conversationId,
+      generationCreatedAt: target.generationCreatedAt,
+      roomName: deriveVoiceRoom({
+        userId: actor.userId,
+        actorId: actor.actorId,
+        tenantId: actor.tenantId,
+        conversationId: target.conversationId,
+        generationCreatedAt: target.generationCreatedAt,
+        sessionId: '',
+      }),
+      status: 'created',
+      revision: 0,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const stored = await deps.store.create(
+      actor.userId,
+      actor.tenantId,
+      target.conversationId,
+      session,
+    );
+    if (!stored) return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
+    if (
+      stored.value.generationCreatedAt !== target.generationCreatedAt ||
+      stored.value.userId !== actor.userId ||
+      stored.value.tenantId !== actor.tenantId
+    ) {
+      return failure('VOICE_SESSION_STALE', 409);
+    }
+    return mintSession(actor, stored.value);
+  };
+
+  const status = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<VoiceResult<VoiceSessionView>> => {
+    if (!validTarget(target)) return failure('VOICE_REQUEST_INVALID', 400);
+    const found = await targetSession(actor, target);
+    return found.ok ? { ok: true, value: view(found.value) } : found;
+  };
+
+  const transition = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+    from: ConversationVoiceStatus[],
+    to: ConversationVoiceStatus,
+  ): Promise<VoiceResult<IConversationVoiceSession>> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const found = await targetSession(actor, target);
+      if (!found.ok) return found;
+      const current = found.value;
+      if (current.status === to) return { ok: true, value: current };
+      if (!from.includes(current.status)) {
+        return failure(
+          current.status === 'active' ? 'VOICE_SESSION_ACTIVE' : 'VOICE_SESSION_STALE',
+          409,
+        );
+      }
+      const updated = await deps.store.transition({
+        sessionId: current.sessionId,
+        userId: actor.userId,
+        tenantId: actor.tenantId,
+        conversationId: target.conversationId,
+        generationCreatedAt: target.generationCreatedAt,
+        revision: current.revision,
+        from,
+        to,
+        updatedAt: now(),
+      });
+      if (updated) return { ok: true, value: updated };
+    }
+    return failure('VOICE_SESSION_STALE', 409);
+  };
+
+  const stop = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<VoiceResult<VoiceSessionView & { generationStopped: boolean }>> => {
+    const stopped = await transition(actor, target, ACTIVE, 'stopped');
+    if (!stopped.ok) return stopped;
+    const abort = await deps.abort(target.conversationId, target.generationCreatedAt);
+    return {
+      ok: true,
+      value: { ...view(stopped.value), generationStopped: abort.success },
+    };
+  };
+
+  const cancel = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<VoiceResult<VoiceSessionView>> => {
+    const cancelled = await transition(actor, target, ['created', 'handing_off'], 'cancelled');
+    return cancelled.ok ? { ok: true, value: view(cancelled.value) } : cancelled;
+  };
+
+  const claim = async (sessionId: string): Promise<VoiceResult<VoiceClaim>> => {
+    const current = await deps.store.readById(sessionId);
+    if (!current) return failure('VOICE_SESSION_NOT_FOUND', 404);
+    const claimed = await deps.store.transition({
+      sessionId,
+      userId: current.userId,
+      tenantId: current.tenantId,
+      conversationId: current.conversationId,
+      generationCreatedAt: current.generationCreatedAt,
+      revision: current.revision,
+      from: ['created'],
+      to: 'handing_off',
+      updatedAt: now(),
+    });
+    if (!claimed) return failure('VOICE_SESSION_STALE', 409);
+    return {
+      ok: true,
+      value: {
+        session: view(claimed),
+        actor: {
+          subjectId: claimed.actorId,
+          tenantId: claimed.tenantId,
+          scopes: claimed.actorScopes,
+        },
+        intelligence: {
+          citationPolicy: 'preserve',
+          actionPolicy: 'proposal_only',
+          continuation: await deps.continuation?.(claimed),
+        },
+        callbackPath: `/api/obarito/v1/voice/sessions/${encodeURIComponent(
+          claimed.sessionId,
+        )}/callback`,
+      },
+    };
+  };
+
+  const callback = async (
+    sessionId: string,
+    revision: number,
+    event: 'ready',
+  ): Promise<VoiceResult<VoiceSessionView>> => {
+    if (!Number.isSafeInteger(revision) || revision < 0 || event !== 'ready') {
+      return failure('VOICE_REQUEST_INVALID', 400);
+    }
+    const current = await deps.store.readById(sessionId);
+    if (!current) return failure('VOICE_SESSION_NOT_FOUND', 404);
+    const active = await deps.store.transition({
+      sessionId,
+      userId: current.userId,
+      tenantId: current.tenantId,
+      conversationId: current.conversationId,
+      generationCreatedAt: current.generationCreatedAt,
+      revision,
+      from: ['handing_off'],
+      to: 'active',
+      updatedAt: now(),
+    });
+    return active
+      ? { ok: true, value: view(active) }
+      : failure('VOICE_SESSION_STALE', 409);
+  };
+
+  return { create, status, stop, cancel, claim, callback };
+}

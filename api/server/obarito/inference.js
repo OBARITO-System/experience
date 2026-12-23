@@ -396,7 +396,9 @@ const recoverRun = async ({ config, fetcher, runId, state }) => {
   );
   if (!current.ok) throw new Error('run recovery failed');
   const body = await current.json();
-  return { runId, kind: body?.status, payload: body };
+  const payload =
+    body?.status === 'completed' && body.result ? body.result : body;
+  return { runId, kind: body?.status, payload };
 };
 
 const marker = (result) =>

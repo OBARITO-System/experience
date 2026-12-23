@@ -7,6 +7,7 @@ const {
   buildRun,
   readEvents,
   readRequest,
+  recoverRun,
   validResult,
 } = require('./inference');
 
@@ -333,6 +334,61 @@ describe('OBARITO inference adapter', () => {
     await expect(readEvents(response, 'run-1')).resolves.toMatchObject({
       state: { seq: 0, eventId: `event-${kind}` },
       terminal: event,
+    });
+  });
+
+  it('recovers a completed run by using its nested result payload', async () => {
+    const result = {
+      schemaVersion: '1.0.0',
+      runId: 'run-1',
+      status: 'completed',
+      model: {
+        manifestId: 'qwen3-4b-instruct-2507-q4km-b12977-v1',
+        digest: 'sha256:a8875f43993f8afd91181c42e8a411e29f2828dd6a415e6d7e',
+        version: 'test',
+        kind: 'interim-open-weight',
+        evaluationStatus: 'evaluated',
+      },
+      proposal: {
+        kind: 'text',
+        content: 'Hello',
+        citations: [],
+        actions: [],
+      },
+    };
+    const fetcher = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => 'text/event-stream' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          schemaVersion: '1.0.0',
+          runId: 'run-1',
+          status: 'completed',
+          result,
+        }),
+      });
+    const config = {
+      gateway: {
+        origin: 'https://intelligence.example',
+        timeoutMs: 1000,
+        maxStreamBytes: 1_000_000,
+      },
+    };
+
+    await expect(
+      recoverRun({ config, fetcher, runId: 'run-1', state: { seq: -1 } }),
+    ).resolves.toEqual({
+      runId: 'run-1',
+      kind: 'completed',
+      payload: result,
     });
   });
 

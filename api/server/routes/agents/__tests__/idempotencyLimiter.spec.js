@@ -8,6 +8,26 @@ const mockRetryLimiter = jest.fn((_req, _res, next) => next());
 const mockRetryProbeLimiter = jest.fn((_req, _res, next) => next());
 const mockExemptAgentTrigger = jest.fn(() => false);
 const mockExemptSchedule = jest.fn(() => false);
+const mockUaParser = jest.fn((_req, _res, next) => next());
+const mockJob = {
+  conversationId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+  createdAt: 1000,
+  status: 'running',
+  metadata: {
+    userId: 'user-1',
+    generationProtocolVersion: 2,
+  },
+};
+const mockGenerationJobs = {
+  getJob: jest.fn(async () => mockJob),
+  subscribe: jest.fn(async (_streamId, _write, onDone) => {
+    onDone({
+      final: true,
+      conversation: { conversationId: mockJob.conversationId },
+    });
+    return { unsubscribe: jest.fn() };
+  }),
+};
 const mockIngress = jest.fn((req, _res, next) => {
   if (req.config?.filters?.messages?.pii?.action === 'redact') {
     req.body.text = '[EMAIL_1]';
@@ -34,6 +54,8 @@ jest.mock('@librechat/data-schemas', () => ({
 }));
 
 jest.mock('@librechat/api', () => ({
+  GenerationJobManager: mockGenerationJobs,
+  obaritoChatRoute: jest.requireActual('@librechat/api').obaritoChatRoute,
   keyRunContext: jest.requireActual('@librechat/api').keyRunContext,
   createFixedPauseAccess: jest.requireActual('@librechat/api').createFixedPauseAccess,
   createFixedStreamHandler: jest.requireActual('@librechat/api').createFixedStreamHandler,
@@ -60,6 +82,13 @@ jest.mock('@librechat/api', () => ({
   exemptAgentTriggerFromIpLimiter: (...args) => mockExemptAgentTrigger(...args),
   exemptTriggerFromUserLimiter: (...args) => mockExemptSchedule(...args),
   createMessageFilterPii: jest.fn(() => (_req, _res, next) => next()),
+  createReplayWriter: jest.fn(
+    (_req, res, _job, _telemetry, generationProtocolVersion) => (event) =>
+      res.write(
+        `data: ${JSON.stringify({ ...event, generationProtocolVersion })}\n\n`,
+      ),
+  ),
+  startSseKeepalive: jest.fn(),
   createPrivateTextIngress: jest.fn(
     () =>
       (...args) =>
@@ -74,10 +103,14 @@ jest.mock('@librechat/api', () => ({
 
 jest.mock('~/server/middleware', () => {
   const middleware = {
-    uaParser: (_req, _res, next) => next(),
+    uaParser: (...args) => mockUaParser(...args),
     checkBan: (...args) => mockCheckBan(...args),
     requireJwtAuth: (req, _res, next) => {
       req.user = { id: 'user-1' };
+      if (req.get('x-test-platform') === 'yes') {
+        req.authStrategy = 'platform';
+        req.obaritoActor = { kind: 'guest' };
+      }
       next();
     },
     requireTermsAcceptance: (_req, _res, next) => next(),
@@ -85,6 +118,8 @@ jest.mock('~/server/middleware', () => {
     messageIpLimiter: (...args) => mockIpLimiter(...args),
     configMiddleware: (...args) => mockConfigMiddleware(...args),
     messageUserLimiter: (...args) => mockUserLimiter(...args),
+    loadReplayConfig: async () => undefined,
+    loadStreamKeepaliveMs: () => 1000,
   };
   const strictRequests = new WeakSet();
   return {
@@ -100,6 +135,16 @@ jest.mock('~/server/middleware', () => {
 jest.mock('~/server/routes/agents/chat', () => {
   const router = require('express').Router();
   router.post('/', (_req, res) => res.status(201).json({ admitted: true }));
+  router.post('/OBARITO', (req, res) =>
+    res.status(200).json({
+      status: 'started',
+      streamId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+      conversationId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+      generationCreatedAt: 1000,
+      responseMessageId: req.body.responseMessageId,
+      generationProtocolVersion: req.body.generationProtocolVersion,
+    }),
+  );
   return router;
 });
 jest.mock('~/server/routes/agents/v1', () => ({
@@ -152,8 +197,104 @@ describe('Agent Management route precedence', () => {
 describe('start-generation idempotency before message limiters', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIpLimiter.mockImplementation((_req, res) => res.status(429).json({ limited: 'ip' }));
+    mockUserLimiter.mockImplementation((_req, res) => res.status(429).json({ limited: 'user' }));
+    mockUaParser.mockImplementation((_req, _res, next) => next());
     mockExemptAgentTrigger.mockReturnValue(false);
     mockExemptSchedule.mockReturnValue(false);
+  });
+
+  it('dispatches the production OBARITO v2 request to a JSON-start handler', async () => {
+    const original = process.env.OBARITO_MODEL_ID;
+    process.env.OBARITO_MODEL_ID = 'obarito-primary';
+    mockHasGenerationClaim.mockResolvedValue(false);
+    mockIpLimiter.mockImplementation((_req, _res, next) => next());
+    mockUserLimiter.mockImplementation((_req, _res, next) => next());
+    mockUaParser.mockImplementation((_req, res) =>
+      res
+        .status(200)
+        .type('text/event-stream')
+        .send('event: error\ndata: {"message":"Illegal request"}\n\n'),
+    );
+
+    try {
+      const response = await request(app)
+        .post('/agents/chat/OBARITO')
+        .set('X-Test-Platform', 'yes')
+        .set('X-LibreChat-Generation-Protocol', '2')
+        .send({
+          text: 'hello',
+          sender: 'User',
+          isCreatedByUser: true,
+          endpoint: 'OBARITO',
+          model: 'obarito-primary',
+          conversationId: 'new',
+          messageId: 'user-1',
+          overrideUserMessageId: 'user-1',
+          responseMessageId: 'assistant-1',
+          clientRequestId: 'request-v2',
+          parentMessageId: '00000000-0000-0000-0000-000000000000',
+          generationProtocolVersion: 2,
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.body).toEqual({
+        status: 'started',
+        streamId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+        conversationId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+        generationCreatedAt: 1000,
+        responseMessageId: 'assistant-1',
+        generationProtocolVersion: 2,
+      });
+      expect(mockUaParser).not.toHaveBeenCalled();
+    } finally {
+      if (original === undefined) delete process.env.OBARITO_MODEL_ID;
+      else process.env.OBARITO_MODEL_ID = original;
+    }
+  });
+
+  it('attaches the production OBARITO v2 SSE URL without browser UA rejection', async () => {
+    const response = await request(app)
+      .get(
+        '/agents/chat/stream/019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b?generationCreatedAt=1000&generationProtocolVersion=2',
+      )
+      .set('X-Test-Platform', 'yes')
+      .set('X-LibreChat-Generation-Protocol', '2');
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(response.text).toContain('"final":true');
+    expect(response.text).toContain('"generationProtocolVersion":2');
+    expect(mockGenerationJobs.getJob).toHaveBeenCalledWith(
+      '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+    );
+    expect(mockGenerationJobs.subscribe).toHaveBeenCalledTimes(1);
+    expect(mockUaParser).not.toHaveBeenCalled();
+  });
+
+  it('keeps a legacy OBARITO request behind browser UA validation', async () => {
+    mockHasGenerationClaim.mockResolvedValue(false);
+    mockIpLimiter.mockImplementation((_req, _res, next) => next());
+    mockUserLimiter.mockImplementation((_req, _res, next) => next());
+    mockUaParser.mockImplementation((_req, res) =>
+      res
+        .status(200)
+        .type('text/event-stream')
+        .send('event: error\ndata: {"message":"Illegal request"}\n\n'),
+    );
+    const response = await request(app)
+      .post('/agents/chat/OBARITO')
+      .set('X-Test-Platform', 'yes')
+      .send({
+        text: 'hello',
+        endpoint: 'OBARITO',
+        model: 'obarito-primary',
+        clientRequestId: 'request-v1',
+      });
+
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(mockUaParser).toHaveBeenCalledTimes(1);
   });
 
   it('filters before a ban denial, IP limit, and user limit without charging config twice', async () => {

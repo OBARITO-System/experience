@@ -37,6 +37,7 @@ const {
   authorizeAssistantResume,
   createReplayWriter,
   activateReplay,
+  obaritoChatRoute,
 } = require('@librechat/api');
 const {
   bindProtectedTelemetry,
@@ -93,6 +94,18 @@ const { LIMIT_MESSAGE_IP, LIMIT_MESSAGE_USER } = process.env ?? {};
 /** Applies `limiter` unless this trusted loopback request should skip it. */
 const unless = (isExempt, limiter) => (req, res, next) =>
   isExempt(req) ? next() : limiter(req, res, next);
+
+const isObaritoGenerationV2 = (req) => {
+  if (
+    req.authStrategy !== 'platform' ||
+    !req.obaritoActor ||
+    getRequestedGenerationProtocol(req) !== GENERATION_PROTOCOL_V2
+  ) {
+    return false;
+  }
+  const path = String(req.originalUrl ?? '').split('?', 1)[0].replace(/^\/api(?=\/)/, '');
+  return obaritoChatRoute(req.method, path, req.body, process.env.OBARITO_MODEL_ID) != null;
+};
 
 /** Untenanted jobs (pre-multi-tenancy) remain accessible if the userId check passes. */
 function hasTenantMismatch(job, user) {
@@ -185,7 +198,7 @@ router.use(
   unless((req) => !isPrivateTextChatSubmission(req), privateTextIngress),
 );
 router.use(checkBan);
-router.use(uaParser);
+router.use(unless(isObaritoGenerationV2, uaParser));
 router.get('/responses/:id/review', requireTermsAcceptance, reviewBackgroundResponse);
 router.post(
   '/responses/:id/review',

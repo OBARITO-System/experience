@@ -804,9 +804,7 @@ export interface ConversationMethods {
     tenantId: string,
     conversationId: string,
   ): Promise<IConversationVoiceSession | null>;
-  getConvoVoiceSessionById(
-    sessionId: string,
-  ): Promise<IConversationVoiceSession | null>;
+  getConvoVoiceSessionById(sessionId: string): Promise<IConversationVoiceSession | null>;
   createConvoVoiceSession(
     user: string,
     tenantId: string,

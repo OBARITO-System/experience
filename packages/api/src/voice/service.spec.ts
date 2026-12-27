@@ -41,9 +41,7 @@ function setup() {
         ? stored
         : null,
     ),
-    readById: jest.fn(async (sessionId) =>
-      stored?.sessionId === sessionId ? stored : null,
-    ),
+    readById: jest.fn(async (sessionId) => (stored?.sessionId === sessionId ? stored : null)),
     create: jest.fn(async (userId, tenantId, conversationId, value) => {
       if (stored?.generationCreatedAt === value.generationCreatedAt) {
         return { created: false, value: stored };

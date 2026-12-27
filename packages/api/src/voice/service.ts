@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ConversationVoiceStatus,
-  IConversationVoiceSession,
-} from '@librechat/data-schemas';
+import type { ConversationVoiceStatus, IConversationVoiceSession } from '@librechat/data-schemas';
 import type { MintedVoiceToken, VoiceTokenConfig } from './token';
 import type { VoiceContinuation } from './continuation';
 import { deriveVoiceRoom } from './token';
@@ -97,9 +94,7 @@ export interface VoiceServiceDeps {
       sessionId: string;
     } & { config: VoiceTokenConfig },
   ) => Promise<MintedVoiceToken>;
-  continuation?: (
-    session: IConversationVoiceSession,
-  ) => Promise<VoiceContinuation | undefined>;
+  continuation?: (session: IConversationVoiceSession) => Promise<VoiceContinuation | undefined>;
   id?: () => string;
   now?: () => number;
 }
@@ -133,22 +128,13 @@ export interface VoiceClaim {
 }
 
 export interface VoiceService {
-  create: (
-    actor: VoiceActor,
-    target: VoiceTarget,
-  ) => Promise<VoiceResult<VoiceSessionCreated>>;
-  status: (
-    actor: VoiceActor,
-    target: VoiceTarget,
-  ) => Promise<VoiceResult<VoiceSessionView>>;
+  create: (actor: VoiceActor, target: VoiceTarget) => Promise<VoiceResult<VoiceSessionCreated>>;
+  status: (actor: VoiceActor, target: VoiceTarget) => Promise<VoiceResult<VoiceSessionView>>;
   stop: (
     actor: VoiceActor,
     target: VoiceTarget,
   ) => Promise<VoiceResult<VoiceSessionView & { generationStopped: boolean }>>;
-  cancel: (
-    actor: VoiceActor,
-    target: VoiceTarget,
-  ) => Promise<VoiceResult<VoiceSessionView>>;
+  cancel: (actor: VoiceActor, target: VoiceTarget) => Promise<VoiceResult<VoiceSessionView>>;
   claim: (sessionId: string) => Promise<VoiceResult<VoiceClaim>>;
   callback: (
     sessionId: string,
@@ -246,8 +232,7 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       !generation ||
       generation.userId !== actor.userId ||
       generation.tenantId !== actor.tenantId ||
-      (generation.conversationId != null &&
-        generation.conversationId !== target.conversationId)
+      (generation.conversationId != null && generation.conversationId !== target.conversationId)
     ) {
       return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
     }
@@ -459,9 +444,7 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       to: 'active',
       updatedAt: now(),
     });
-    return active
-      ? { ok: true, value: view(active) }
-      : failure('VOICE_SESSION_STALE', 409);
+    return active ? { ok: true, value: view(active) } : failure('VOICE_SESSION_STALE', 409);
   };
 
   return { create, status, stop, cancel, claim, callback };

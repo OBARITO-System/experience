@@ -215,10 +215,7 @@ describe('OBARITO Living Knowledge Network journey', () => {
     const conversations = { guest: [], amina: [] };
     const turn = async (actor, number) => {
       const text = `${actor} question ${number}`;
-      const messages = [
-        ...conversations[actor],
-        { role: 'user', content: text },
-      ];
+      const messages = [...conversations[actor], { role: 'user', content: text }];
       const response = await askMessages(app(fetcher), actor, messages);
       expect(response.status).toBe(200);
       const answer = resultOf(response);
@@ -234,12 +231,8 @@ describe('OBARITO Living Knowledge Network journey', () => {
       await turn('amina', index);
     }
 
-    const guestRuns = state.runs.filter(
-      (run) => run.actor.subjectId === actors.guest.identityId,
-    );
-    const accountRuns = state.runs.filter(
-      (run) => run.actor.subjectId === actors.amina.identityId,
-    );
+    const guestRuns = state.runs.filter((run) => run.actor.subjectId === actors.guest.identityId);
+    const accountRuns = state.runs.filter((run) => run.actor.subjectId === actors.amina.identityId);
     expect(guestRuns).toHaveLength(5);
     expect(accountRuns).toHaveLength(5);
     expect(guestRuns[4].input.text).toContain('guest question 1');
@@ -248,11 +241,10 @@ describe('OBARITO Living Knowledge Network journey', () => {
     expect(accountRuns[4].input.text).not.toContain('guest question');
 
     const reopened = JSON.parse(JSON.stringify(conversations.guest));
-    const response = await askMessages(
-      app(fetcher),
-      'guest',
-      [...reopened, { role: 'user', content: 'guest reopened question' }],
-    );
+    const response = await askMessages(app(fetcher), 'guest', [
+      ...reopened,
+      { role: 'user', content: 'guest reopened question' },
+    ]);
     expect(response.status).toBe(200);
     expect(state.runs.at(-1).input.text).toContain('guest question 5');
     expect(resultOf(response).status).toBe('completed');

@@ -109,10 +109,7 @@ const readRequest = (body, config) => {
     throw new Error('invalid request');
   }
   const messages = body.messages.map((message, index) => {
-    if (
-      !message ||
-      !['system', 'user', 'assistant'].includes(message.role)
-    ) {
+    if (!message || !['system', 'user', 'assistant'].includes(message.role)) {
       throw new Error('invalid request');
     }
     const { content, attachments } = readContent(message.content, message.role, index);
@@ -477,8 +474,7 @@ const recoverRun = async ({ config, fetcher, runId, state }) => {
   );
   if (!current.ok) throw new Error('run recovery failed');
   const body = await current.json();
-  const payload =
-    body?.status === 'completed' && body.result ? body.result : body;
+  const payload = body?.status === 'completed' && body.result ? body.result : body;
   return { runId, kind: body?.status, payload };
 };
 

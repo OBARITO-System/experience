@@ -119,9 +119,7 @@ const sessionCookies = (upstream) => {
     if (name.trim() !== COOKIE) return [];
     const token = pair.slice(pair.indexOf('=') + 1).trim();
     if (!/^[A-Za-z0-9._~-]{1,4096}$/.test(token)) return [];
-    return [
-      [pair, ...attributes.filter((attribute) => !/^\s*domain=/i.test(attribute))].join(';'),
-    ];
+    return [[pair, ...attributes.filter((attribute) => !/^\s*domain=/i.test(attribute))].join(';')];
   });
 };
 

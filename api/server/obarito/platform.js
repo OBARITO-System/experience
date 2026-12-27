@@ -366,44 +366,49 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   proxy('post', '/platform/workspace/memory', '/workspace/memory', { private: true });
   proxy('delete', '/platform/workspace/memory', '/workspace/memory', { private: true });
   proxy('post', '/platform/workspace/outputs', '/workspace/outputs', { private: true });
-  router.get('/platform/workspace/outputs/:id', requireJwtAuth, requireAccount, async (req, res) => {
-    const outputId = req.params.id;
-    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(outputId)) {
-      return problem(res, 400, 'INVALID_WORKSPACE_OUTPUT');
-    }
-    const cookie = safeCookie(req);
-    if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
-    let upstream;
-    try {
-      upstream = await fetcher(
-        new URL(`/v1/workspace/outputs/${encodeURIComponent(outputId)}`, config.platform.origin)
-          .href,
-        {
-          headers: { accept: '*/*', cookie },
-          redirect: 'error',
-          signal: AbortSignal.timeout(config.platform.timeoutMs),
-        },
+  router.get(
+    '/platform/workspace/outputs/:id',
+    requireJwtAuth,
+    requireAccount,
+    async (req, res) => {
+      const outputId = req.params.id;
+      if (!/^[A-Za-z0-9._:-]{1,128}$/.test(outputId)) {
+        return problem(res, 400, 'INVALID_WORKSPACE_OUTPUT');
+      }
+      const cookie = safeCookie(req);
+      if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+      let upstream;
+      try {
+        upstream = await fetcher(
+          new URL(`/v1/workspace/outputs/${encodeURIComponent(outputId)}`, config.platform.origin)
+            .href,
+          {
+            headers: { accept: '*/*', cookie },
+            redirect: 'error',
+            signal: AbortSignal.timeout(config.platform.timeoutMs),
+          },
+        );
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      }
+      if (!upstream.ok) {
+        return problem(res, upstream.status === 404 ? 404 : 502, 'WORKSPACE_OUTPUT_UNAVAILABLE');
+      }
+      const bytes = new Uint8Array(await upstream.arrayBuffer());
+      if (bytes.byteLength > 2_000_000) {
+        return problem(res, 502, 'INVALID_WORKSPACE_OUTPUT');
+      }
+      res.setHeader(
+        'content-type',
+        upstream.headers?.get?.('content-type') || 'application/octet-stream',
       );
-    } catch {
-      return problem(res, 503, 'PLATFORM_UNAVAILABLE');
-    }
-    if (!upstream.ok) {
-      return problem(res, upstream.status === 404 ? 404 : 502, 'WORKSPACE_OUTPUT_UNAVAILABLE');
-    }
-    const bytes = new Uint8Array(await upstream.arrayBuffer());
-    if (bytes.byteLength > 2_000_000) {
-      return problem(res, 502, 'INVALID_WORKSPACE_OUTPUT');
-    }
-    res.setHeader(
-      'content-type',
-      upstream.headers?.get?.('content-type') || 'application/octet-stream',
-    );
-    const disposition = upstream.headers?.get?.('content-disposition');
-    if (disposition && /^attachment;/i.test(disposition)) {
-      res.setHeader('content-disposition', disposition);
-    }
-    return res.status(200).send(Buffer.from(bytes));
-  });
+      const disposition = upstream.headers?.get?.('content-disposition');
+      if (disposition && /^attachment;/i.test(disposition)) {
+        res.setHeader('content-disposition', disposition);
+      }
+      return res.status(200).send(Buffer.from(bytes));
+    },
+  );
   proxy('get', '/platform/contributor/utilization', '/contributor/utilization', { private: true });
   proxy('get', '/platform/contributor/ledger', '/contributor/ledger', { private: true });
   proxy('get', '/platform/contributor/payouts', '/contributor/payouts', { private: true });

@@ -419,7 +419,8 @@ describe('OBARITO inference adapter', () => {
         actions: [],
       },
     };
-    const fetcher = jest.fn()
+    const fetcher = jest
+      .fn()
       .mockResolvedValueOnce({
         ok: true,
         headers: { get: () => 'text/event-stream' },

@@ -127,28 +127,23 @@ const createVoiceTokenRouter = ({ config, service } = {}) => {
   const voice = service ?? createService(config);
   const router = express.Router();
 
-  router.post(
-    '/platform/voice/token',
-    requireJwtAuth,
-    requireSameOrigin,
-    async (req, res) => {
-      try {
-        const target = await tokenTarget(req);
-        if (!target) {
-          return res.status(400).json({
-            error: { code: 'VOICE_REQUEST_INVALID', type: 'about:blank' },
-          });
-        }
-        const result = await voice.create(actor(req), target);
-        if (!result.ok) return sendResult(res, result);
-        return res.json({ url: result.value.url, token: result.value.token });
-      } catch {
-        return res.status(503).json({
-          error: { code: 'VOICE_PROVIDER_UNAVAILABLE', type: 'about:blank' },
+  router.post('/platform/voice/token', requireJwtAuth, requireSameOrigin, async (req, res) => {
+    try {
+      const target = await tokenTarget(req);
+      if (!target) {
+        return res.status(400).json({
+          error: { code: 'VOICE_REQUEST_INVALID', type: 'about:blank' },
         });
       }
-    },
-  );
+      const result = await voice.create(actor(req), target);
+      if (!result.ok) return sendResult(res, result);
+      return res.json({ url: result.value.url, token: result.value.token });
+    } catch {
+      return res.status(503).json({
+        error: { code: 'VOICE_PROVIDER_UNAVAILABLE', type: 'about:blank' },
+      });
+    }
+  });
 
   return router;
 };

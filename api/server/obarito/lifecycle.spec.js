@@ -108,8 +108,8 @@ describe('OBARITO conversation persistence fixture', () => {
       [],
     );
     expect(await methods.getConvo(guest, accountConversation)).toBeNull();
-    expect(
-      await methods.getMessages({ user: guest, conversationId: accountConversation }),
-    ).toEqual([]);
+    expect(await methods.getMessages({ user: guest, conversationId: accountConversation })).toEqual(
+      [],
+    );
   });
 });

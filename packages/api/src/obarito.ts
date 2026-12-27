@@ -10,7 +10,7 @@ export function obaritoChatRoute(
     path === '/agents/chat/OBARITO' &&
     model &&
     body?.endpoint === 'OBARITO' &&
-    body.endpointType === 'custom' &&
+    (body.endpointType == null || body.endpointType === 'custom') &&
     body.model === model &&
     body.agent_id == null &&
     (body.spec == null || body.spec === 'obarito')

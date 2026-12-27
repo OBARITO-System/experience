@@ -44,7 +44,10 @@ const blocked = (path, method = 'GET') =>
 const denyAlternateSurfaces = (req, res, next) => {
   if (req.authStrategy === 'platform' && req.obaritoActor) {
     const route = obaritoChatRoute(req.method, req.path, req.body, process.env.OBARITO_MODEL_ID);
-    if (route === 'submit') req.body.spec = 'obarito';
+    if (route === 'submit') {
+      req.body.endpointType = 'custom';
+      req.body.spec = 'obarito';
+    }
     if (route) return next();
   }
   if (!blocked(req.path, req.method)) return next();

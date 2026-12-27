@@ -9,6 +9,7 @@ const { getExperienceConfig, validateAppConfig } = require('../api/server/obarit
 
 const values = {
   DOMAIN_SERVER: 'https://experience.obarito.test',
+  OBARITO_EXPERIENCE_INTERNAL_ORIGIN: 'http://experience:3080',
   OBARITO_PLATFORM_ORIGIN: 'https://platform.obarito.test',
   OBARITO_MODEL_ID: 'obarito-primary',
   OBARITO_KNOWLEDGE_ORIGIN: 'https://knowledge.obarito.test',
@@ -21,6 +22,8 @@ const source = readFileSync(new URL('../product/librechat.yaml', import.meta.url
 const product = yaml.load(source);
 const config = getExperienceConfig({
   OBARITO_EXPERIENCE_ENABLED: 'true',
+  OBARITO_EXPERIENCE_INTERNAL_ORIGIN: values.OBARITO_EXPERIENCE_INTERNAL_ORIGIN,
+  OBARITO_COMPOSE_NETWORK: 'true',
   OBARITO_GATEWAY_ORIGIN: 'https://gateway.obarito.test',
   OBARITO_PLATFORM_ORIGIN: values.OBARITO_PLATFORM_ORIGIN,
   OBARITO_KNOWLEDGE_ORIGIN: values.OBARITO_KNOWLEDGE_ORIGIN,

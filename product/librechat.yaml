@@ -36,7 +36,7 @@ endpoints:
   custom:
     - name: OBARITO
       apiKey: unused
-      baseURL: ${DOMAIN_SERVER}/api/obarito/v1
+      baseURL: ${OBARITO_EXPERIENCE_INTERNAL_ORIGIN}/api/obarito/v1
       models:
         default:
           - ${OBARITO_MODEL_ID}

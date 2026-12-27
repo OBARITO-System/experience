@@ -103,7 +103,9 @@ const isObaritoGenerationV2 = (req) => {
   ) {
     return false;
   }
-  const path = String(req.originalUrl ?? '').split('?', 1)[0].replace(/^\/api(?=\/)/, '');
+  const path = String(req.originalUrl ?? '')
+    .split('?', 1)[0]
+    .replace(/^\/api(?=\/)/, '');
   return obaritoChatRoute(req.method, path, req.body, process.env.OBARITO_MODEL_ID) != null;
 };
 

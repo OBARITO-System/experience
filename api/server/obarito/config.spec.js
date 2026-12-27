@@ -7,6 +7,7 @@ const {
 
 const env = {
   OBARITO_EXPERIENCE_ENABLED: 'true',
+  OBARITO_EXPERIENCE_INTERNAL_ORIGIN: 'https://experience-internal.obarito.test',
   OBARITO_GATEWAY_ORIGIN: 'https://gateway.obarito.test',
   OBARITO_PLATFORM_ORIGIN: 'https://platform.obarito.test',
   OBARITO_KNOWLEDGE_ORIGIN: 'https://knowledge.obarito.test',
@@ -41,6 +42,7 @@ describe('OBARITO config', () => {
     expect(config.gateway.manifestUrl).toBe(
       'https://gateway.obarito.test/v1/models/obarito-primary',
     );
+    expect(config.internalOrigin).toBe('https://experience-internal.obarito.test');
     expect(JSON.stringify(config.public)).not.toMatch(/gateway|secret|model/i);
     expect(config.public.links.privacy).toBe(
       'https://experience.obarito.test/obarito/privacy.html',
@@ -122,7 +124,7 @@ describe('OBARITO config', () => {
         custom: [
           {
             name: 'OBARITO',
-            baseURL: 'https://experience.obarito.test/api/obarito/v1',
+            baseURL: 'https://experience-internal.obarito.test/api/obarito/v1',
             models: { default: ['obarito-primary'], fetch: false },
           },
         ],
@@ -142,12 +144,42 @@ describe('OBARITO config', () => {
     expect(() => validateAppConfig({ ...valid, endpoints: { custom: [] } }, config)).toThrow(
       'exactly one custom endpoint',
     );
+    expect(() =>
+      validateAppConfig(
+        {
+          ...valid,
+          endpoints: {
+            custom: [
+              {
+                ...valid.endpoints.custom[0],
+                baseURL: 'https://experience.obarito.test/api/obarito/v1',
+              },
+            ],
+          },
+        },
+        config,
+      ),
+    ).toThrow('endpoint does not match the bridge');
+  });
+
+  it('requires a dedicated internal Experience origin', () => {
+    const { OBARITO_EXPERIENCE_INTERNAL_ORIGIN: _origin, ...missing } = env;
+    expect(() => getExperienceConfig(missing)).toThrow(
+      'OBARITO_EXPERIENCE_INTERNAL_ORIGIN is required',
+    );
+    expect(() =>
+      getExperienceConfig({
+        ...env,
+        OBARITO_EXPERIENCE_INTERNAL_ORIGIN: env.DOMAIN_SERVER,
+      }),
+    ).toThrow('OBARITO_EXPERIENCE_INTERNAL_ORIGIN must differ from DOMAIN_SERVER');
   });
 });
 
 it('only accepts exact internal endpoints on an opted-in Compose network', () => {
   const internal = {
     ...env,
+    OBARITO_EXPERIENCE_INTERNAL_ORIGIN: 'http://experience:3080',
     OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3000',
     OBARITO_PLATFORM_ORIGIN: 'http://platform:3000',
     OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:3010',
@@ -155,7 +187,12 @@ it('only accepts exact internal endpoints on an opted-in Compose network', () =>
   expect(() => getExperienceConfig(internal)).toThrow('must be an origin');
   const enabled = { ...internal, OBARITO_COMPOSE_NETWORK: 'true' };
   expect(getExperienceConfig(enabled).gateway.origin).toBe(internal.OBARITO_GATEWAY_ORIGIN);
+  expect(getExperienceConfig(enabled).internalOrigin).toBe(
+    internal.OBARITO_EXPERIENCE_INTERNAL_ORIGIN,
+  );
   for (const override of [
+    { OBARITO_EXPERIENCE_INTERNAL_ORIGIN: internal.OBARITO_GATEWAY_ORIGIN },
+    { OBARITO_EXPERIENCE_INTERNAL_ORIGIN: 'http://experience:3081' },
     { DOMAIN_SERVER: internal.OBARITO_GATEWAY_ORIGIN },
     { OBARITO_PLATFORM_ORIGIN: internal.OBARITO_GATEWAY_ORIGIN },
     { OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3001' },

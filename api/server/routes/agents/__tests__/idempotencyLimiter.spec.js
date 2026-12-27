@@ -84,9 +84,7 @@ jest.mock('@librechat/api', () => ({
   createMessageFilterPii: jest.fn(() => (_req, _res, next) => next()),
   createReplayWriter: jest.fn(
     (_req, res, _job, _telemetry, generationProtocolVersion) => (event) =>
-      res.write(
-        `data: ${JSON.stringify({ ...event, generationProtocolVersion })}\n\n`,
-      ),
+      res.write(`data: ${JSON.stringify({ ...event, generationProtocolVersion })}\n\n`),
   ),
   startSseKeepalive: jest.fn(),
   createPrivateTextIngress: jest.fn(
@@ -266,9 +264,7 @@ describe('start-generation idempotency before message limiters', () => {
     expect(response.headers['content-type']).toContain('text/event-stream');
     expect(response.text).toContain('"final":true');
     expect(response.text).toContain('"generationProtocolVersion":2');
-    expect(mockGenerationJobs.getJob).toHaveBeenCalledWith(
-      '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
-    );
+    expect(mockGenerationJobs.getJob).toHaveBeenCalledWith('019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b');
     expect(mockGenerationJobs.subscribe).toHaveBeenCalledTimes(1);
     expect(mockUaParser).not.toHaveBeenCalled();
   });

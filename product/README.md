@@ -8,6 +8,7 @@ Copy `product/librechat.yaml` into the deployment as `librechat.yaml` and config
 
 ```text
 OBARITO_EXPERIENCE_ENABLED=true
+OBARITO_EXPERIENCE_INTERNAL_ORIGIN=http://experience:3080
 OBARITO_GATEWAY_ORIGIN=https://gateway.example
 OBARITO_PLATFORM_ORIGIN=https://platform.example
 OBARITO_KNOWLEDGE_ORIGIN=https://knowledge.example

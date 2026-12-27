@@ -107,6 +107,7 @@ const voiceConfig = (env) => {
 };
 
 const composeOrigins = {
+  OBARITO_EXPERIENCE_INTERNAL_ORIGIN: 'http://experience:3080',
   OBARITO_GATEWAY_ORIGIN: 'http://intelligence:3000',
   OBARITO_PLATFORM_ORIGIN: 'http://platform:3000',
   OBARITO_KNOWLEDGE_ORIGIN: 'http://knowledge:3010',
@@ -190,7 +191,13 @@ const getExperienceConfig = (env = process.env) => {
   const gatewayOrigin = parseOrigin(env, 'OBARITO_GATEWAY_ORIGIN');
   const platformOrigin = parseOrigin(env, 'OBARITO_PLATFORM_ORIGIN');
   const knowledgeOrigin = parseOrigin(env, 'OBARITO_KNOWLEDGE_ORIGIN');
+  const internalOrigin = parseOrigin(env, 'OBARITO_EXPERIENCE_INTERNAL_ORIGIN');
   const experienceOrigin = parseOrigin(env, 'DOMAIN_SERVER');
+  if (internalOrigin === experienceOrigin) {
+    throw new Error(
+      'Invalid OBARITO experience config: OBARITO_EXPERIENCE_INTERNAL_ORIGIN must differ from DOMAIN_SERVER',
+    );
+  }
   const modelId = parseModel(env);
   const modelDigest = required(env, 'OBARITO_MODEL_DIGEST');
   if (!/^sha256:[a-f0-9]{64}$/.test(modelDigest)) {
@@ -257,6 +264,7 @@ const getExperienceConfig = (env = process.env) => {
     },
     voice,
     origin: experienceOrigin,
+    internalOrigin,
     platform: {
       origin: platformOrigin,
       meUrl: new URL('/v1/me', platformOrigin).href,
@@ -373,7 +381,7 @@ const validateAppConfig = (value, config) => {
     bridge.models.default.length !== 1 ||
     bridge.models.default[0] !== config.gateway.modelId ||
     bridge.models.fetch !== false ||
-    !bridge.baseURL.endsWith('/api/obarito/v1')
+    bridge.baseURL !== new URL('/api/obarito/v1', config.internalOrigin).href
   ) {
     throw new Error('Invalid OBARITO experience config: endpoint does not match the bridge');
   }

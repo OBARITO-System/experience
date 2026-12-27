@@ -48,6 +48,9 @@ describe('OBARITO Knowledge adapter', () => {
       .get('/api/obarito/knowledge/v1/public/knowledge/search')
       .query({ q: 'cobalt', language: 'en', limit: '5', tag: ['one', 'two'] })
       .set('Cookie', 'analytics=ignored; obarito_session=guest-session-token')
+      .set('Accept', 'application/json')
+      .set('Content-Type', 'application/json')
+      .set('Origin', 'http://experience:3080')
       .set('Authorization', 'Bearer forged')
       .set('x-obarito-tenant-id', 'forged-tenant')
       .set('x-obarito-subject-id', 'forged-subject');

@@ -679,7 +679,12 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     if (command?.kind === 'register') {
       if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
-        const result = await registerService({ command, config, fetcher });
+        const result = await registerService({
+          command,
+          actor: req.obaritoActor,
+          config,
+          fetcher,
+        });
         const output = directCompletion(result, request.stream);
         if (!request.stream) return res.status(200).json(output);
         res.status(200).type(SSE_TYPE);
@@ -692,7 +697,12 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     if (command?.kind === 'correct') {
       if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
-        const result = await correctService({ command, config, fetcher });
+        const result = await correctService({
+          command,
+          actor: req.obaritoActor,
+          config,
+          fetcher,
+        });
         const output = directCompletion(result, request.stream);
         if (!request.stream) return res.status(200).json(output);
         res.status(200).type(SSE_TYPE);
@@ -705,7 +715,12 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     if (command?.kind === 'review') {
       if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
-        const reviewed = await reviewService({ command, config, fetcher });
+        const reviewed = await reviewService({
+          command,
+          actor: req.obaritoActor,
+          config,
+          fetcher,
+        });
         if (!reviewed.payload) {
           const result = {
             schemaVersion: 1,

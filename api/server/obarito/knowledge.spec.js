@@ -1,8 +1,16 @@
 jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (req, _res, next) => {
-    req.user = { id: 'user-1' };
+    const identityId = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b';
+    const tenantId = '019b2a3c-4d5e-7f60-8a1b-000000000001';
+    req.user = {
+      id: 'user-1',
+      openidId: req.get('x-test-conflict') ? `${identityId.slice(0, -1)}9` : identityId,
+      tenantId,
+    };
     req.authStrategy = 'platform';
-    req.obaritoActor = { kind: 'password' };
+    req.obaritoActor = req.get('x-test-missing')
+      ? undefined
+      : { kind: 'password', identityId, tenantId };
     next();
   },
 }));
@@ -16,6 +24,7 @@ const config = {
   knowledge: {
     origin: 'https://knowledge.obarito.test',
     timeoutMs: 1000,
+    contributorToken: 'knowledge-service-token-0123456789',
   },
 };
 
@@ -52,11 +61,59 @@ describe('OBARITO Knowledge adapter', () => {
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
           'idempotency-key': '12345678-1234-1234-1234-123456789012',
           'if-match': '"1"',
+          'x-obarito-consumer-type': 'experience',
+          'x-obarito-subject-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+          'x-obarito-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
         }),
       }),
     );
+  });
+
+  it('rejects missing or conflicting actor identity before Knowledge', async () => {
+    const fetcher = jest.fn();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const missing = await request(app)
+      .post('/api/obarito/knowledge/entities')
+      .set('x-test-missing', 'true')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .send({ kind: 'service' });
+    const conflict = await request(app)
+      .post('/api/obarito/knowledge/entities')
+      .set('x-test-conflict', 'true')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .send({ kind: 'service' });
+    expect(missing.status).toBe(401);
+    expect(conflict.status).toBe(401);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('never trusts incoming identity headers or returns service credentials', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      headers: { get: () => null },
+      json: async () => ({ id: 'entity-1' }),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const response = await request(app)
+      .post('/api/obarito/knowledge/entities')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .set('x-obarito-tenant-id', 'forged-tenant')
+      .set('x-obarito-subject-id', 'forged-subject')
+      .send({ kind: 'service' });
+    expect(response.status).toBe(201);
+    expect(response.text).not.toContain(config.knowledge.contributorToken);
+    expect(fetcher.mock.calls[0][1].headers).toMatchObject({
+      'x-obarito-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+      'x-obarito-subject-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+    });
   });
 
   it('does not invent a response when production Knowledge auth is unavailable', async () => {

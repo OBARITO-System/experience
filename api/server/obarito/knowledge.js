@@ -2,6 +2,7 @@ const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { requireAccount } = require('./auth');
+const { knowledgeHeaders } = require('./knowledgeAuth');
 
 const JSON_TYPE = 'application/json';
 const MAX_BODY_CHARS = 1024 * 1024;
@@ -87,6 +88,17 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
       if (target.includes(':id') && (!ifMatch || !/^"\d+"$/.test(ifMatch))) {
         return res.status(412).json({ code: 'KNOWLEDGE_VERSION_REQUIRED' });
       }
+      let auth;
+      try {
+        auth = knowledgeHeaders({
+          config,
+          actor: req.obaritoActor,
+          user: req.user,
+          contributor: ['/entities', '/contributions', '/intake/text'].includes(route),
+        });
+      } catch {
+        return res.status(401).json({ code: 'KNOWLEDGE_IDENTITY_REQUIRED' });
+      }
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), config.knowledge.timeoutMs);
@@ -99,6 +111,7 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
             headers: {
               accept: JSON_TYPE,
               'content-type': JSON_TYPE,
+              ...auth,
               'idempotency-key': key,
               ...(ifMatch ? { 'if-match': ifMatch } : {}),
             },

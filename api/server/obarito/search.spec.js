@@ -5,13 +5,20 @@ const {
   reviewService,
   searchService,
 } = require('./search');
+const { knowledgeHeaders } = require('./knowledgeAuth');
 
+const actor = {
+  identityId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+  tenantId: '019b2a3c-4d5e-7f60-8a1b-000000000001',
+  kind: 'password',
+};
 const config = {
   knowledge: {
     origin: 'https://knowledge.obarito.test',
     timeoutMs: 5000,
     searchProjectionRetries: 0,
     searchProjectionDelayMs: 0,
+    contributorToken: 'knowledge-service-token-0123456789',
   },
   platform: { origin: 'https://platform.obarito.test', timeoutMs: 5000 },
 };
@@ -78,13 +85,20 @@ describe('OBARITO Search Intelligence commands', () => {
         rights,
       })}`,
     );
-    const result = await registerService({ command, config, fetcher });
+    const result = await registerService({ command, actor, config, fetcher });
     expect(result.id).toBe('revision-1');
     expect(fetcher).toHaveBeenNthCalledWith(
       2,
       'https://knowledge.obarito.test/v1/knowledge/intake/text',
       expect.objectContaining({
-        headers: expect.objectContaining({ 'if-match': '"7"' }),
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'if-match': '"7"',
+          'x-obarito-consumer-type': 'experience',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-obarito-subject-id': actor.identityId,
+          'x-obarito-tenant-id': actor.tenantId,
+        }),
         body: expect.stringContaining('"entityId":"entity-1"'),
       }),
     );
@@ -124,12 +138,19 @@ describe('OBARITO Search Intelligence commands', () => {
         query: 'find the corrected service',
       })}`,
     );
-    const result = await correctService({ command, config, fetcher });
+    const result = await correctService({ command, actor, config, fetcher });
     expect(result.actions[0].metadata.query).toBe('find the corrected service');
     expect(fetcher).toHaveBeenNthCalledWith(
       1,
       expect.any(String),
-      expect.objectContaining({ headers: expect.objectContaining({ 'if-match': '"8"' }) }),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          'if-match': '"8"',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-obarito-subject-id': actor.identityId,
+          'x-obarito-tenant-id': actor.tenantId,
+        }),
+      }),
     );
   });
 
@@ -161,9 +182,45 @@ describe('OBARITO Search Intelligence commands', () => {
         query: 'find the corrected service',
       })}`,
     );
-    const result = await reviewService({ command, config, fetcher });
+    const result = await reviewService({ command, actor, config, fetcher });
     expect(result.payload).toBe('find the corrected service');
     expect(result.publication.publication.id).toBe('publication-1');
+    expect(fetcher.mock.calls[0][1].headers).toMatchObject({
+      authorization: `Bearer ${config.knowledge.contributorToken}`,
+      'x-obarito-consumer-type': 'experience',
+      'x-obarito-subject-id': actor.identityId,
+      'x-obarito-tenant-id': actor.tenantId,
+    });
+  });
+
+  it('rejects missing or conflicting authenticated Knowledge identity', () => {
+    expect(() => knowledgeHeaders({ config, actor: { ...actor, tenantId: undefined } })).toThrow(
+      expect.objectContaining({ code: 'KNOWLEDGE_ATTRIBUTION_UNAVAILABLE' }),
+    );
+    expect(() =>
+      knowledgeHeaders({
+        config,
+        actor,
+        user: {
+          openidId: '019b2a3c-4d5e-7f60-8a1b-000000000099',
+          tenantId: actor.tenantId,
+        },
+      }),
+    ).toThrow(expect.objectContaining({ code: 'KNOWLEDGE_ATTRIBUTION_UNAVAILABLE' }));
+  });
+
+  it('derives strict Knowledge headers without exposing service credentials', () => {
+    const headers = knowledgeHeaders({ config, actor, contributor: true });
+    expect(headers).toEqual({
+      authorization: `Bearer ${config.knowledge.contributorToken}`,
+      'x-obarito-tenant-id': actor.tenantId,
+      'x-obarito-subject-id': actor.identityId,
+      'x-obarito-contributor-id': actor.identityId,
+      'x-obarito-consumer-type': 'experience',
+    });
+    expect(JSON.stringify({ status: 'completed', id: 'publication-1' })).not.toContain(
+      config.knowledge.contributorToken,
+    );
   });
 
   it('calls tenant Search with the exact Platform contract and no identity header', async () => {

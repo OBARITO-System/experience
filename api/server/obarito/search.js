@@ -1,4 +1,5 @@
 const JSON_TYPE = 'application/json';
+const { knowledgeHeaders } = require('./knowledgeAuth');
 
 const failure = (code, message) => Object.assign(new Error(message ?? code), { code });
 
@@ -213,14 +214,15 @@ const reviewResult = (revision, query, entity) => ({
   status: 'pending',
 });
 
-const registerService = async ({ command, config, fetcher }) => {
+const registerService = async ({ command, actor, config, fetcher }) => {
   const { payload } = command;
   const key = idempotency();
+  const auth = knowledgeHeaders({ config, actor });
   const created = await call({
     fetcher,
     url: knowledgeUrl(config, '/entities'),
     method: 'POST',
-    headers: { 'content-type': JSON_TYPE, 'idempotency-key': key },
+    headers: { 'content-type': JSON_TYPE, ...auth, 'idempotency-key': key },
     body: { kind: payload.kind, label: payload.label, aliases: payload.aliases },
     timeoutMs: config.knowledge.timeoutMs,
   });
@@ -230,6 +232,7 @@ const registerService = async ({ command, config, fetcher }) => {
     method: 'POST',
     headers: {
       'content-type': JSON_TYPE,
+      ...knowledgeHeaders({ config, actor, contributor: true }),
       'idempotency-key': idempotency(),
       'if-match': created.response.headers.get('etag') ?? '',
     },
@@ -252,7 +255,7 @@ const registerService = async ({ command, config, fetcher }) => {
   return reviewResult(submitted.body, undefined, entity.body);
 };
 
-const correctService = async ({ command, config, fetcher }) => {
+const correctService = async ({ command, actor, config, fetcher }) => {
   const { payload } = command;
   const submitted = await call({
     fetcher,
@@ -260,6 +263,7 @@ const correctService = async ({ command, config, fetcher }) => {
     method: 'POST',
     headers: {
       'content-type': JSON_TYPE,
+      ...knowledgeHeaders({ config, actor, contributor: true }),
       'idempotency-key': idempotency(),
       'if-match': `"${payload.entityVersion}"`,
     },
@@ -282,14 +286,16 @@ const correctService = async ({ command, config, fetcher }) => {
   return reviewResult(submitted.body, payload.query, entity.body);
 };
 
-const reviewService = async ({ command, config, fetcher }) => {
+const reviewService = async ({ command, actor, config, fetcher }) => {
   const { payload } = command;
+  const auth = knowledgeHeaders({ config, actor });
   const approved = await call({
     fetcher,
     url: knowledgeUrl(config, `/revisions/${encodeURIComponent(payload.revisionId)}/reviews`),
     method: 'POST',
     headers: {
       'content-type': JSON_TYPE,
+      ...auth,
       'idempotency-key': idempotency(),
       'if-match': payload.ifMatch,
     },
@@ -328,12 +334,6 @@ const reviewService = async ({ command, config, fetcher }) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const contributorHeaders = (config, actor) => {
-  const token = config.knowledge.contributorToken;
-  if (!token || !uuid(actor?.identityId)) throw failure('KNOWLEDGE_ATTRIBUTION_UNAVAILABLE');
-  return { authorization: `Bearer ${token}`, 'x-obarito-contributor-id': actor.identityId };
-};
-
 const PUBLIC_RIGHTS = {
   retrieve: true,
   redistribute: true,
@@ -347,7 +347,10 @@ const PUBLIC_RIGHTS = {
  * contributor's own words become a cited, publicly discoverable claim attributed to them.
  */
 const publishService = async ({ contribution, actor, config, fetcher }) => {
-  const headers = { 'content-type': JSON_TYPE, ...contributorHeaders(config, actor) };
+  const headers = {
+    'content-type': JSON_TYPE,
+    ...knowledgeHeaders({ config, actor, contributor: true }),
+  };
   const attribution = `Contributed to OBARITO by ${contribution.contributor}`;
   let created;
   for (const label of [

@@ -1,8 +1,10 @@
 const express = require('express');
+const cookies = require('cookie');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { requireAccount } = require('./auth');
 const { knowledgeHeaders } = require('./knowledgeAuth');
+const { COOKIE } = require('./session');
 
 const JSON_TYPE = 'application/json';
 const MAX_BODY_CHARS = 1024 * 1024;
@@ -20,6 +22,11 @@ const id = (value) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.te
 
 const renderPath = (template, params) =>
   template.replace(/:([a-z]+)/g, (_match, key) => encodeURIComponent(params[key]));
+
+const safeCookie = (req) => {
+  const value = req.headers.cookie ? cookies.parse(req.headers.cookie)[COOKIE] : undefined;
+  return typeof value === 'string' && value ? `${COOKIE}=${value}` : undefined;
+};
 
 const readResponse = async (upstream, res) => {
   if (upstream.status === 404) return res.status(404).json({ code: 'KNOWLEDGE_NOT_FOUND' });
@@ -48,6 +55,32 @@ const readResponse = async (upstream, res) => {
 const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO Knowledge adapter requires config');
   const router = express.Router();
+
+  router.get('/v1/public/knowledge/search', async (req, res) => {
+    const url = new URL('/v1/public/knowledge/search', config.knowledge.origin);
+    const query = req.url.indexOf('?');
+    if (query >= 0) url.search = req.url.slice(query);
+    const cookie = safeCookie(req);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), config.knowledge.timeoutMs);
+    let upstream;
+    try {
+      upstream = await fetcher(url.href, {
+        headers: {
+          accept: JSON_TYPE,
+          ...(cookie ? { cookie } : {}),
+        },
+        redirect: 'error',
+        signal: controller.signal,
+      });
+    } catch {
+      return res.status(503).json({ code: 'KNOWLEDGE_UNAVAILABLE' });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    return readResponse(upstream, res);
+  });
 
   for (const path of PATHS) {
     router.get(path, requireJwtAuth, async (req, res) => {

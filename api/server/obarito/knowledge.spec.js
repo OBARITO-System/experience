@@ -35,6 +35,55 @@ describe('OBARITO Knowledge adapter', () => {
     expect(id('<script>')).toBe(false);
   });
 
+  it('proxies public Knowledge search for guests without forwarding identity credentials', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ items: [], total: 0 }),
+    });
+    const app = express();
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const response = await request(app)
+      .get('/api/obarito/knowledge/v1/public/knowledge/search')
+      .query({ q: 'cobalt', language: 'en', limit: '5', tag: ['one', 'two'] })
+      .set('Cookie', 'analytics=ignored; obarito_session=guest-session-token')
+      .set('Authorization', 'Bearer forged')
+      .set('x-obarito-tenant-id', 'forged-tenant')
+      .set('x-obarito-subject-id', 'forged-subject');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ items: [], total: 0 });
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://knowledge.obarito.test/v1/public/knowledge/search?q=cobalt&language=en&limit=5&tag=one&tag=two',
+      expect.objectContaining({
+        headers: {
+          accept: 'application/json',
+          cookie: 'obarito_session=guest-session-token',
+        },
+        redirect: 'error',
+      }),
+    );
+  });
+
+  it('allows public Knowledge search without a session cookie', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ items: [] }),
+    });
+    const app = express();
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    const response = await request(app).get(
+      '/api/obarito/knowledge/v1/public/knowledge/search?q=cobalt',
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetcher.mock.calls[0][1].headers).toEqual({ accept: 'application/json' });
+  });
+
   it('forwards an exact review with idempotency and version, then preserves ETag', async () => {
     const fetcher = jest.fn().mockResolvedValue({
       ok: true,

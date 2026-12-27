@@ -98,6 +98,23 @@ describe('OBARITO conversation persistence fixture', () => {
         `${prefix}-user-5`,
         `${prefix}-assistant-5`,
       ]);
+      for (let index = 1; index <= 5; index += 1) {
+        const pair = messages.slice((index - 1) * 2, index * 2);
+        expect(pair).toHaveLength(2);
+        expect(pair[0]).toMatchObject({
+          messageId: `${prefix}-user-${index}`,
+          parentMessageId:
+            index === 1
+              ? '00000000-0000-0000-0000-000000000000'
+              : `${prefix}-assistant-${index - 1}`,
+          isCreatedByUser: true,
+        });
+        expect(pair[1]).toMatchObject({
+          messageId: `${prefix}-assistant-${index}`,
+          parentMessageId: `${prefix}-user-${index}`,
+          isCreatedByUser: false,
+        });
+      }
       expect(messages.at(-2).files).toEqual([
         expect.objectContaining({ file_id: `${prefix}-file-5`, type: 'image/png' }),
       ]);

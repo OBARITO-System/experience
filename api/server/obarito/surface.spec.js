@@ -1,5 +1,6 @@
 const express = require('express');
 const request = require('supertest');
+const { Constants } = require('librechat-data-provider');
 const { blocked, denyAlternateSurfaces, denyDirectOAuth } = require('./surface');
 
 describe('OBARITO surface policy', () => {
@@ -63,6 +64,7 @@ describe('OBARITO surface policy', () => {
         text: 'hello',
         messageId: 'user-1',
         overrideUserMessageId: 'user-1',
+        overrideConvoId: 'conversation-1',
         responseMessageId: 'assistant-1',
         clientRequestId: 'request-1',
         parentMessageId: '00000000-0000-0000-0000-000000000000',
@@ -80,10 +82,48 @@ describe('OBARITO surface policy', () => {
         endpointType: 'custom',
         spec: 'obarito',
         conversationId: 'new',
+        overrideUserMessageId: `user-1${Constants.COMMON_DIVIDER}0`,
+        overrideConvoId: `conversation-1${Constants.COMMON_DIVIDER}0`,
         generationProtocolVersion: 2,
       }),
     );
     expect(response.status).not.toHaveBeenCalled();
+    if (original === undefined) delete process.env.OBARITO_MODEL_ID;
+    else process.env.OBARITO_MODEL_ID = original;
+  });
+
+  it('preserves legacy and explicitly indexed OBARITO overrides', () => {
+    const original = process.env.OBARITO_MODEL_ID;
+    process.env.OBARITO_MODEL_ID = 'obarito-primary';
+    const { COMMON_DIVIDER } = Constants;
+
+    for (const body of [
+      {
+        generationProtocolVersion: 1,
+        overrideUserMessageId: 'legacy-user',
+        overrideConvoId: 'legacy-conversation',
+      },
+      {
+        generationProtocolVersion: 2,
+        overrideUserMessageId: `reused-user${COMMON_DIVIDER}1`,
+        overrideConvoId: `reused-conversation${COMMON_DIVIDER}1`,
+      },
+    ]) {
+      const req = {
+        method: 'POST',
+        path: '/agents/chat/OBARITO',
+        authStrategy: 'platform',
+        obaritoActor: { kind: 'guest' },
+        body: {
+          ...body,
+          endpoint: 'OBARITO',
+          model: 'obarito-primary',
+        },
+      };
+      denyAlternateSurfaces(req, {}, jest.fn());
+      expect(req.body).toEqual(expect.objectContaining(body));
+    }
+
     if (original === undefined) delete process.env.OBARITO_MODEL_ID;
     else process.env.OBARITO_MODEL_ID = original;
   });
@@ -160,6 +200,7 @@ describe('OBARITO surface policy', () => {
           conversationId: 'new',
           messageId: 'user-1',
           overrideUserMessageId: 'user-1',
+          overrideConvoId: 'conversation-1',
           responseMessageId: 'assistant-1',
           clientRequestId: 'request-1',
           parentMessageId: '00000000-0000-0000-0000-000000000000',

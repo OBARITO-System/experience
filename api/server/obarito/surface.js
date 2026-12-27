@@ -1,4 +1,9 @@
 const { obaritoChatRoute } = require('@librechat/api');
+const { Constants } = require('librechat-data-provider');
+const {
+  GENERATION_PROTOCOL_V2,
+  getRequestedGenerationProtocol,
+} = require('~/server/controllers/agents/protocol');
 
 const BLOCKED_PREFIXES = [
   '/admin',
@@ -41,12 +46,24 @@ const blocked = (path, method = 'GET') =>
   (path.startsWith('/user/') && path !== '/user') ||
   (path === '/user' && method !== 'GET');
 
+const generationOverride = (value) =>
+  typeof value === 'string' && value.length > 0 && !value.includes(Constants.COMMON_DIVIDER)
+    ? `${value}${Constants.COMMON_DIVIDER}0`
+    : value;
+
 const denyAlternateSurfaces = (req, res, next) => {
   if (req.authStrategy === 'platform' && req.obaritoActor) {
     const route = obaritoChatRoute(req.method, req.path, req.body, process.env.OBARITO_MODEL_ID);
     if (route === 'submit') {
       req.body.endpointType = 'custom';
       req.body.spec = 'obarito';
+      if (getRequestedGenerationProtocol(req) === GENERATION_PROTOCOL_V2) {
+        for (const key of ['overrideUserMessageId', 'overrideConvoId']) {
+          if (typeof req.body[key] === 'string') {
+            req.body[key] = generationOverride(req.body[key]);
+          }
+        }
+      }
     }
     if (route) return next();
   }

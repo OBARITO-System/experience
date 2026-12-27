@@ -3,6 +3,11 @@ const { tenantContextMiddleware } = require('@librechat/api');
 const enabled = () =>
   ['1', 'true'].includes(process.env.OBARITO_EXPERIENCE_ENABLED?.trim().toLowerCase() ?? '');
 
+const isAccount = (req) =>
+  req.obaritoActor != null &&
+  req.obaritoActor.kind !== 'guest' &&
+  ['password', 'oidc', 'passkey'].includes(req.obaritoActor.kind);
+
 const requirePlatform = (req, res, next) => {
   if (!enabled()) return false;
   if (!req.user || req.authStrategy !== 'platform' || !req.obaritoActor) {
@@ -14,6 +19,14 @@ const requirePlatform = (req, res, next) => {
     next();
   });
   return true;
+};
+
+const requireAccount = (req, res, next) => {
+  if (!req.user || req.authStrategy !== 'platform' || !isAccount(req)) {
+    res.status(401).json({ code: 'PLATFORM_ACCOUNT_REQUIRED' });
+    return;
+  }
+  next();
 };
 
 const optionalPlatform = (req, res, next) => {
@@ -30,6 +43,8 @@ const optionalPlatform = (req, res, next) => {
 };
 
 module.exports = {
+  isAccount,
   optionalPlatform,
+  requireAccount,
   requirePlatform,
 };

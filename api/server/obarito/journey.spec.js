@@ -194,6 +194,14 @@ const ask = (server, actor, content) =>
     .set('accept-language', 'en-US')
     .send({ model: config.gateway.modelId, messages: [{ role: 'user', content }] });
 
+const askMessages = (server, actor, messages) =>
+  request(server)
+    .post('/v1/chat/completions')
+    .set('x-test-actor', actor)
+    .set('cookie', `obarito_session=${actors[actor].kind}`)
+    .set('accept-language', 'en-US')
+    .send({ model: config.gateway.modelId, messages });
+
 const resultOf = (response) => {
   const encoded = response.body.choices[0].message.content.match(
     /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/,
@@ -202,6 +210,64 @@ const resultOf = (response) => {
 };
 
 describe('OBARITO Living Knowledge Network journey', () => {
+  it('keeps five ordered guest and authenticated turns across a reopened history', async () => {
+    const { state, fetcher } = network();
+    const conversations = { guest: [], amina: [] };
+    const turn = async (actor, number) => {
+      const text = `${actor} question ${number}`;
+      const messages = [
+        ...conversations[actor],
+        { role: 'user', content: text },
+      ];
+      const response = await askMessages(app(fetcher), actor, messages);
+      expect(response.status).toBe(200);
+      const answer = resultOf(response);
+      conversations[actor].push(
+        { role: 'user', content: text },
+        { role: 'assistant', content: response.body.choices[0].message.content },
+      );
+      return answer;
+    };
+
+    for (let index = 1; index <= 5; index += 1) {
+      await turn('guest', index);
+      await turn('amina', index);
+    }
+
+    const guestRuns = state.runs.filter(
+      (run) => run.actor.subjectId === actors.guest.identityId,
+    );
+    const accountRuns = state.runs.filter(
+      (run) => run.actor.subjectId === actors.amina.identityId,
+    );
+    expect(guestRuns).toHaveLength(5);
+    expect(accountRuns).toHaveLength(5);
+    expect(guestRuns[4].input.text).toContain('guest question 1');
+    expect(guestRuns[4].input.text).toContain('guest question 5');
+    expect(guestRuns[4].input.text).not.toContain('amina question');
+    expect(accountRuns[4].input.text).not.toContain('guest question');
+
+    const reopened = JSON.parse(JSON.stringify(conversations.guest));
+    const response = await askMessages(
+      app(fetcher),
+      'guest',
+      [...reopened, { role: 'user', content: 'guest reopened question' }],
+    );
+    expect(response.status).toBe(200);
+    expect(state.runs.at(-1).input.text).toContain('guest question 5');
+    expect(resultOf(response).status).toBe('completed');
+  });
+
+  it('protects guest personal operations while retaining public discovery', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+    const economy = await ask(server, 'guest', 'Show my Knowledge Economy');
+    expect(economy.status).toBe(401);
+    const publicAnswer = await ask(server, 'guest', 'Where can I test my well water?');
+    expect(publicAnswer.status).toBe(200);
+    expect(state.runs.at(-1).actor.subjectId).toBe(actors.guest.identityId);
+  });
+
   it('publishes in conversation, is discovered by a guest with attribution and is credited', async () => {
     const { state, fetcher } = network();
     const server = app(fetcher);

@@ -7,6 +7,7 @@ const {
   mintVoiceToken,
 } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
+const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const db = require('~/models');
 
 const WORKER_SECRET_HEADER = 'x-livekit-worker-secret';
@@ -103,8 +104,58 @@ const createService = (config) =>
     },
   });
 
-const createVoiceRouter = ({ config, service = createService(config) } = {}) => {
+const tokenTarget = async (req) => {
+  const conversationId = req.body?.conversationId;
+  const value = req.body?.generationCreatedAt;
+  if (typeof conversationId !== 'string' || !conversationId || value === null) return;
+  if (value !== undefined) {
+    return {
+      conversationId,
+      generationCreatedAt:
+        typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))
+          ? Number(value)
+          : Number.NaN,
+    };
+  }
+  const job = await GenerationJobManager.getJob(conversationId);
+  if (!job || !Number.isSafeInteger(job.createdAt)) return;
+  return { conversationId, generationCreatedAt: job.createdAt };
+};
+
+const createVoiceTokenRouter = ({ config, service } = {}) => {
+  if (!config) throw new Error('OBARITO voice compatibility adapter requires config');
+  const voice = service ?? createService(config);
+  const router = express.Router();
+
+  router.post(
+    '/platform/voice/token',
+    requireJwtAuth,
+    requireSameOrigin,
+    async (req, res) => {
+      try {
+        const target = await tokenTarget(req);
+        if (!target) {
+          return res.status(400).json({
+            error: { code: 'VOICE_REQUEST_INVALID', type: 'about:blank' },
+          });
+        }
+        const result = await voice.create(actor(req), target);
+        if (!result.ok) return sendResult(res, result);
+        return res.json({ url: result.value.url, token: result.value.token });
+      } catch {
+        return res.status(503).json({
+          error: { code: 'VOICE_PROVIDER_UNAVAILABLE', type: 'about:blank' },
+        });
+      }
+    },
+  );
+
+  return router;
+};
+
+const createVoiceRouter = ({ config, service } = {}) => {
   if (!config) throw new Error('OBARITO voice adapter requires config');
+  const voice = service ?? createService(config);
   const router = express.Router();
 
   const worker = (req, res, next) => {
@@ -120,7 +171,7 @@ const createVoiceRouter = ({ config, service = createService(config) } = {}) => 
     const body = req.body ?? {};
     return sendResult(
       res,
-      await service.create(actor(req), {
+      await voice.create(actor(req), {
         conversationId: body.conversationId,
         generationCreatedAt: body.generationCreatedAt,
       }),
@@ -130,19 +181,19 @@ const createVoiceRouter = ({ config, service = createService(config) } = {}) => 
   router.get(
     '/v1/voice/sessions/:conversationId/:generationCreatedAt',
     requireJwtAuth,
-    async (req, res) => sendResult(res, await service.status(actor(req), target(req))),
+    async (req, res) => sendResult(res, await voice.status(actor(req), target(req))),
   );
 
   router.post(
     '/v1/voice/sessions/:conversationId/:generationCreatedAt/stop',
     requireJwtAuth,
-    async (req, res) => sendResult(res, await service.stop(actor(req), target(req))),
+    async (req, res) => sendResult(res, await voice.stop(actor(req), target(req))),
   );
 
   router.post(
     '/v1/voice/sessions/:conversationId/:generationCreatedAt/cancel',
     requireJwtAuth,
-    async (req, res) => sendResult(res, await service.cancel(actor(req), target(req))),
+    async (req, res) => sendResult(res, await voice.cancel(actor(req), target(req))),
   );
 
   router.post('/v1/voice/claims', worker, async (req, res) => {
@@ -150,7 +201,7 @@ const createVoiceRouter = ({ config, service = createService(config) } = {}) => 
     return sendResult(
       res,
       typeof sessionId === 'string'
-        ? await service.claim(sessionId)
+        ? await voice.claim(sessionId)
         : {
             ok: false,
             error: { code: 'VOICE_REQUEST_INVALID', status: 400 },
@@ -161,11 +212,11 @@ const createVoiceRouter = ({ config, service = createService(config) } = {}) => 
   router.post('/v1/voice/sessions/:sessionId/callback', worker, async (req, res) => {
     return sendResult(
       res,
-      await service.callback(req.params.sessionId, req.body?.revision, req.body?.event),
+      await voice.callback(req.params.sessionId, req.body?.revision, req.body?.event),
     );
   });
 
   return router;
 };
 
-module.exports = { createVoiceRouter, validSecret };
+module.exports = { createVoiceRouter, createVoiceTokenRouter, tokenTarget, validSecret };

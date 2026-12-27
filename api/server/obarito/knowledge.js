@@ -1,6 +1,7 @@
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
+const { requireAccount } = require('./auth');
 
 const JSON_TYPE = 'application/json';
 const MAX_BODY_CHARS = 1024 * 1024;
@@ -74,7 +75,7 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   }
 
   const mutation = (route, target) => {
-    router.post(route, requireJwtAuth, requireSameOrigin, async (req, res) => {
+    router.post(route, requireJwtAuth, requireAccount, requireSameOrigin, async (req, res) => {
       if (req.params.id && !id(req.params.id)) {
         return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
       }

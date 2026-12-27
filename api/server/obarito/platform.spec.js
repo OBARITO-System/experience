@@ -1,7 +1,12 @@
 jest.mock('~/server/middleware/requireSameOrigin', () => (_req, _res, next) => next());
 jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (req, _res, next) => {
-    req.obaritoActor = { tenantId: 'tenant-1', identityId: 'identity-1' };
+    req.obaritoActor = {
+      tenantId: 'tenant-1',
+      identityId: 'identity-1',
+      kind: req.get('x-test-kind') ?? 'password',
+    };
+    req.authStrategy = 'platform';
     req.user = {
       id: 'user-1',
       name: 'Person',
@@ -175,6 +180,64 @@ describe('OBARITO Platform adapter', () => {
       'if-match': '7',
     });
     expect(options.headers).not.toHaveProperty('x-tenant-id');
+  });
+
+  it('rejects guest access to private Workspace and Economy without an upstream call', async () => {
+    const fetcher = jest.fn();
+    const app = createApp(fetcher);
+    const workspace = await request(app)
+      .post('/api/platform/workspace/outputs')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest')
+      .send({ name: 'private.md' });
+    const economy = await request(app)
+      .get('/api/platform/economy')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest');
+    expect(workspace.status).toBe(401);
+    expect(economy.status).toBe(401);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('allows guest Search only in public scope', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ items: [] }),
+    });
+    const body = {
+      query: 'public clinics',
+      scope: 'tenant',
+      languages: [],
+      limit: 5,
+      cursor: null,
+      filters: {},
+    };
+    const response = await request(createApp(fetcher))
+      .post('/api/platform/search')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest')
+      .send(body);
+    expect(response.status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    await request(createApp(fetcher))
+      .post('/api/platform/search')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest')
+      .send({ ...body, scope: 'public' })
+      .expect(200);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).scope).toBe('public');
+  });
+
+  it('clears the local cookie when logout reaches an already-ended session', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ ok: false, status: 401 });
+    const response = await request(createApp(fetcher))
+      .post('/api/auth/logout')
+      .set('Cookie', 'obarito_session=stale');
+    expect(response.status).toBe(204);
+    expect(response.headers['set-cookie'][0]).toContain('obarito_session=');
   });
 
   it('forwards the exact tenant Search request without identity headers', async () => {

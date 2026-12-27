@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { requireJwtAuth } = require('~/server/middleware');
+const { isAccount } = require('./auth');
 const { COOKIE, sessionValue } = require('./session');
 const {
   discoveryQuery,
@@ -24,6 +25,12 @@ const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
 const RESULT_VERSION = 1;
 const EVENT_KINDS = new Set(['started', 'text_delta', 'completed', 'failed', 'cancelled']);
+const PRIVATE_OPERATIONS = new Set([
+  'economy.summary',
+  'memory.save',
+  'memory.list',
+  'memory.forget',
+]);
 
 const safeError = (res, status, code) =>
   res.status(status).json({ error: { code, type: 'about:blank' } });
@@ -35,6 +42,65 @@ const locale = (value) => {
   return candidate && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(candidate) ? candidate : 'en';
 };
 
+const dataUrl = (value) => {
+  if (typeof value !== 'string' || value.length > 2_000_000) return;
+  if (!/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/i.test(value)) return;
+  return value;
+};
+
+const readContent = (value, role, index) => {
+  if (typeof value === 'string') return { content: value, attachments: [] };
+  if (!Array.isArray(value) || value.length === 0 || value.length > 32) {
+    throw new Error('invalid request');
+  }
+  const text = [];
+  const attachments = [];
+  for (const part of value) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) {
+      throw new Error('invalid request');
+    }
+    if (part.type === 'text' && typeof part.text === 'string') {
+      text.push(part.text);
+      continue;
+    }
+    if (part.type === 'image_url') {
+      const source = part.image_url;
+      const url = dataUrl(typeof source === 'string' ? source : source?.url);
+      if (!url || !url.startsWith('data:image/')) throw new Error('invalid request');
+      const detail = source?.detail;
+      if (detail != null && !['auto', 'low', 'high'].includes(detail)) {
+        throw new Error('invalid request');
+      }
+      attachments.push({
+        messageIndex: index,
+        role,
+        type: 'image_url',
+        image_url: { url, ...(detail ? { detail } : {}) },
+      });
+      continue;
+    }
+    if (part.type === 'input_audio') {
+      const source = part.input_audio;
+      const data = dataUrl(
+        typeof source?.data === 'string'
+          ? `data:audio/${source.format ?? 'wav'};base64,${source.data}`
+          : undefined,
+      );
+      if (!data) throw new Error('invalid request');
+      attachments.push({
+        messageIndex: index,
+        role,
+        type: 'input_audio',
+        input_audio: { format: source.format, data: data.slice(data.indexOf(',') + 1) },
+      });
+      continue;
+    }
+    throw new Error('invalid request');
+  }
+  if (text.length === 0) throw new Error('invalid request');
+  return { content: text.join('\n'), attachments };
+};
+
 const readRequest = (body, config) => {
   if (!body || body.model !== config.gateway.modelId || !Array.isArray(body.messages)) {
     throw new Error('invalid request');
@@ -42,20 +108,28 @@ const readRequest = (body, config) => {
   if (body.messages.length === 0 || body.messages.length > 200) {
     throw new Error('invalid request');
   }
-  const messages = body.messages.map((message) => {
+  const messages = body.messages.map((message, index) => {
     if (
       !message ||
-      !['system', 'user', 'assistant'].includes(message.role) ||
-      typeof message.content !== 'string'
+      !['system', 'user', 'assistant'].includes(message.role)
     ) {
       throw new Error('invalid request');
     }
-    return { role: message.role, content: message.content };
+    const { content, attachments } = readContent(message.content, message.role, index);
+    return { role: message.role, content, attachments };
   });
-  const source = JSON.stringify(messages);
+  const source = JSON.stringify(messages.map(({ role, content }) => ({ role, content })));
   if (source.length > config.gateway.maxContextChars) {
     throw new Error('invalid request');
   }
+  const attachments = messages.flatMap((message) => message.attachments);
+  if (
+    attachments.length > 16 ||
+    Buffer.byteLength(JSON.stringify(attachments), 'utf8') > config.gateway.maxStreamBytes
+  ) {
+    throw new Error('invalid request');
+  }
+  const normalized = messages.map(({ role, content }) => ({ role, content }));
   const requested = Number(body.max_tokens);
   const maxOutputTokens =
     Number.isSafeInteger(requested) && requested > 0
@@ -63,7 +137,13 @@ const readRequest = (body, config) => {
       : config.gateway.maxOutputTokens;
   const text = [...messages].reverse().find((message) => message.role === 'user')?.content;
   if (!text) throw new Error('invalid request');
-  return { text, maxOutputTokens, stream: body.stream === true, history: historyOf(messages) };
+  return {
+    text,
+    maxOutputTokens,
+    stream: body.stream === true,
+    history: historyOf(normalized),
+    ...(attachments.length ? { attachments } : {}),
+  };
 };
 
 const buildRun = ({ actor, config, request, language }) => {
@@ -85,6 +165,7 @@ const buildRun = ({ actor, config, request, language }) => {
     input: {
       text: request.prompt ?? request.text,
       evidence: request.evidence ?? [],
+      ...(request.attachments?.length ? { attachments: request.attachments } : {}),
     },
     requiresEvidence: (request.evidence?.length ?? 0) > 0,
     budget: {
@@ -547,6 +628,9 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       return res.end(output);
     }
     if (operation && operation.kind !== 'knowledge.discover') {
+      if (PRIVATE_OPERATIONS.has(operation.kind) && !isAccount(req)) {
+        return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
+      }
       const session = sessionValue(req);
       if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
       try {
@@ -590,12 +674,14 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           fetcher,
           session,
           history: request.history,
+          includeMemory: isAccount(req),
         });
         if (context) request.prompt = `${context}\n\nCurrent message:\n${request.text}`;
       }
     }
 
     if (command?.kind === 'register') {
+      if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
         const result = await registerService({ command, config, fetcher });
         const output = directCompletion(result, request.stream);
@@ -608,6 +694,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
 
     if (command?.kind === 'correct') {
+      if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
         const result = await correctService({ command, config, fetcher });
         const output = directCompletion(result, request.stream);
@@ -620,6 +707,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
 
     if (command?.kind === 'review') {
+      if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
       try {
         const reviewed = await reviewService({ command, config, fetcher });
         if (!reviewed.payload) {
@@ -673,6 +761,9 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
         return safeError(res, 503, error.code ?? 'SERVICE_REVIEW_FAILED');
       }
     } else if (command?.kind === 'discover') {
+      if (!isAccount(req) && command.payload.scope !== 'public') {
+        return safeError(res, 403, 'PLATFORM_ACCOUNT_REQUIRED');
+      }
       try {
         request.text = command.payload.query;
         const searchItems = await searchService({

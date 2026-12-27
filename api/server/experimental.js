@@ -147,7 +147,7 @@ const agentEventMethods = require('~/models');
 const { getExperienceConfig, validateAppConfig } = require('./obarito/config');
 const { denyAlternateSurfaces, denyDirectOAuth } = require('./obarito/surface');
 const { createInferenceRouter } = require('./obarito/inference');
-const { createVoiceRouter } = require('./obarito/voice');
+const { createVoiceRouter, createVoiceTokenRouter } = require('./obarito/voice');
 const { createPlatformRouter } = require('./obarito/platform');
 const { createSessionMiddleware } = require('./obarito/session');
 const { createKnowledgeRouter } = require('./obarito/knowledge');
@@ -786,6 +786,7 @@ if (cluster.isMaster) {
     if (experience) {
       app.use('/api', createSessionMiddleware({ config: experience }));
       app.use('/api', createPlatformRouter({ config: experience }));
+      app.use('/api', createVoiceTokenRouter({ config: experience }));
       app.use('/api', denyAlternateSurfaces);
       app.use('/api/obarito', createInferenceRouter({ config: experience }));
       app.use('/api/obarito', createVoiceRouter({ config: experience }));

@@ -52,6 +52,17 @@ const commands = [
       'server/obarito/surface.spec.js',
       'server/obarito/operations.spec.js',
       'server/obarito/journey.spec.js',
+      'server/obarito/voice.spec.js',
+    ],
+  },
+  {
+    cwd: fileURLToPath(new URL('../packages/api', import.meta.url)),
+    args: [
+      jest,
+      '--runInBand',
+      '--coverage=false',
+      'src/voice/service.spec.ts',
+      'src/voice/continuation.spec.ts',
     ],
   },
   {

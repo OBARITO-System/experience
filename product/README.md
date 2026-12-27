@@ -48,6 +48,8 @@ they are public navigation targets.
 - Platform owns canonical identity, tenant access, consent, account, shared workspace, session
   revocation, preferences, and public support pages.
 - AI traffic is accepted only through the one custom endpoint in `product/librechat.yaml`.
+- Inline image and audio attachments are accepted only as bounded base64 data URLs and forwarded
+  as typed attachment parts; remote/private file URLs are rejected at the Experience boundary.
 
 `api/server/obarito` translates LibreChat's internal OpenAI-compatible call to the implemented
 `POST /v1/inference/runs` JSON contract and its optional lifecycle SSE, event replay and run recovery
@@ -59,6 +61,14 @@ absence, grant denial, mismatch or revocation. A completed proposal is rendered 
 `Result` with exact source and revision citations. Knowledge's implemented read/review routes are
 exposed through `/api/obarito/knowledge`; the current production auth boundary returns 503 without
 substituting data.
+
+Experience keeps guest sessions distinct from authenticated accounts. Guests may persist and reopen
+their own conversations, use public Knowledge Search and enter voice rooms, but cannot access
+Workspace, Economy, memory, contributor, task or Knowledge mutation APIs. The compatibility voice
+route `POST /api/platform/voice/token` accepts `conversationId` and optionally
+`generationCreatedAt`; it requires the same Platform cookie actor and active owned generation as the
+existing lifecycle API, returns only `{ "url": "...", "token": "..." }`, and leaves
+`/api/obarito/v1/voice/*` unchanged.
 
 ## Patch queue
 

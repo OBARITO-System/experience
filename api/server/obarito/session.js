@@ -83,7 +83,11 @@ const projection = (actor) => {
 };
 
 const resolveUser = async (actor, platformOrigin) => {
-  const identity = { provider: 'platform', idOnTheSource: actor.identityId };
+  const identity = {
+    provider: 'platform',
+    idOnTheSource: actor.identityId,
+    tenantId: actor.tenantId,
+  };
   const found = await findUser(identity);
   if (found) return found;
   const fields = projection(actor);
@@ -101,6 +105,31 @@ const resolveUser = async (actor, platformOrigin) => {
 
 const respond = (res, status, code) => {
   res.status(status).json({ code });
+};
+
+const sessionCookies = (upstream) => {
+  const values =
+    typeof upstream.headers?.getSetCookie === 'function'
+      ? upstream.headers.getSetCookie()
+      : [upstream.headers?.get?.('set-cookie')].filter(Boolean);
+  return values.flatMap((value) => {
+    if (typeof value !== 'string') return [];
+    const [pair, ...attributes] = value.split(';');
+    const [name] = pair.split('=');
+    if (name.trim() !== COOKIE) return [];
+    const token = pair.slice(pair.indexOf('=') + 1).trim();
+    if (!/^[A-Za-z0-9._~-]{1,4096}$/.test(token)) return [];
+    return [
+      [pair, ...attributes.filter((attribute) => !/^\s*domain=/i.test(attribute))].join(';'),
+    ];
+  });
+};
+
+const forwardSessionCookies = (upstream, res) => {
+  if (typeof res.append !== 'function') return;
+  for (const value of sessionCookies(upstream)) {
+    res.append('Set-Cookie', value);
+  }
 };
 
 const resolveActor = async ({ session, config, fetcher }) => {
@@ -143,7 +172,7 @@ const resolveActor = async ({ session, config, fetcher }) => {
   if (!actor) {
     return { status: 502, code: 'PLATFORM_IDENTITY_INVALID' };
   }
-  return { actor };
+  return { actor, cookies: sessionCookies(upstream) };
 };
 
 const attachActor = (req, res, { actor, session, config }) =>
@@ -197,6 +226,9 @@ const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
         config,
       });
       if (!attached) return respond(res, 503, 'EXPERIENCE_IDENTITY_UNAVAILABLE');
+      for (const value of resolved.cookies ?? []) {
+        if (typeof res.append === 'function') res.append('Set-Cookie', value);
+      }
       return next();
     } catch (error) {
       return next(error);
@@ -208,8 +240,10 @@ module.exports = {
   COOKIE,
   attachActor,
   createSessionMiddleware,
+  forwardSessionCookies,
   parseActor,
   resolveActor,
+  sessionCookies,
   sessionValue,
   stripIdentityHeaders,
 };

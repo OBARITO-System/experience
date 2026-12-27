@@ -3,7 +3,14 @@ const cookies = require('cookie');
 const { rateLimit } = require('express-rate-limit');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
-const { COOKIE, attachActor, resolveActor } = require('./session');
+const { isAccount, requireAccount } = require('./auth');
+const {
+  COOKIE,
+  attachActor,
+  forwardSessionCookies,
+  resolveActor,
+  sessionCookies,
+} = require('./session');
 const { economySummary } = require('./operations');
 
 const WEB_DEVICE = { name: 'OBARITO Web', platform: 'web' };
@@ -17,18 +24,10 @@ const limiter = (limit, windowMs) =>
   });
 
 const cookieToken = (upstream) => {
-  const values =
-    typeof upstream.headers?.getSetCookie === 'function'
-      ? upstream.headers.getSetCookie()
-      : [upstream.headers?.get?.('set-cookie')].filter(Boolean);
-  for (const value of values) {
-    if (typeof value !== 'string') continue;
+  for (const value of sessionCookies(upstream)) {
     const [pair] = value.split(';');
     const index = pair.indexOf('=');
-    if (index > 0 && pair.slice(0, index).trim() === COOKIE) {
-      const token = pair.slice(index + 1).trim();
-      if (/^[A-Za-z0-9._~-]{16,4096}$/.test(token)) return token;
-    }
+    return pair.slice(index + 1).trim();
   }
 };
 
@@ -49,6 +48,8 @@ const userPayload = (user, actor) => ({
   provider: 'platform',
   role: user.role,
   obaritoKind: actor?.kind ?? user.obaritoKind,
+  authenticated: actor?.kind !== 'guest' && user.obaritoKind !== 'guest',
+  guest: actor?.kind === 'guest' || user.obaritoKind === 'guest',
 });
 
 const JSON_TYPE = 'application/json';
@@ -59,20 +60,7 @@ const safeCookie = (req) => {
 };
 
 const copyCookie = (upstream, res) => {
-  const values =
-    typeof upstream.headers?.getSetCookie === 'function'
-      ? upstream.headers.getSetCookie()
-      : [upstream.headers?.get?.('set-cookie')].filter(Boolean);
-  for (const value of values) {
-    if (typeof value !== 'string') continue;
-    const [pair, ...attributes] = value.split(';');
-    const [name] = pair.split('=');
-    if (name.trim() !== COOKIE) continue;
-    const safe = [pair, ...attributes.filter((attribute) => !/^\s*domain=/i.test(attribute))].join(
-      ';',
-    );
-    res.append('Set-Cookie', safe);
-  }
+  forwardSessionCookies(upstream, res);
 };
 
 const problem = (res, status, code) => res.status(status).json({ code });
@@ -209,7 +197,7 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     } catch {
       return problem(res, 503, 'PLATFORM_UNAVAILABLE');
     }
-    if (!upstream.ok) {
+    if (!upstream.ok && ![401, 403, 404].includes(upstream.status)) {
       return problem(res, 502, 'PLATFORM_LOGOUT_REJECTED');
     }
     res.clearCookie(COOKIE, { path: '/' });
@@ -316,8 +304,25 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     return { email: email.trim(), password, ...(displayName ? { displayName } : {}) };
   });
 
-  const proxy = (method, route, upstreamPath = route.replace('/platform', '')) => {
+  const allowSearchScope = (req, res, next) => {
+    if (
+      !isAccount(req) &&
+      (req.body == null || typeof req.body !== 'object' || req.body.scope !== 'public')
+    ) {
+      return problem(res, 403, 'PLATFORM_ACCOUNT_REQUIRED');
+    }
+    return next();
+  };
+
+  const proxy = (
+    method,
+    route,
+    upstreamPath = route.replace('/platform', ''),
+    { private: privateRoute = false, search = false } = {},
+  ) => {
     const guards = method === 'get' ? [requireJwtAuth] : [requireJwtAuth, requireSameOrigin];
+    if (privateRoute) guards.push(requireAccount);
+    if (search) guards.push(allowSearchScope);
     router[method](route, ...guards, async (req, res) => {
       const cookie = safeCookie(req);
       if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
@@ -348,20 +353,20 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   };
 
   proxy('get', '/platform/me', '/me');
-  proxy('get', '/platform/preferences', '/preferences');
-  proxy('patch', '/platform/preferences', '/preferences');
-  proxy('get', '/platform/sessions', '/sessions');
-  proxy('delete', '/platform/sessions', '/sessions');
-  proxy('get', '/platform/assets', '/assets');
-  proxy('post', '/platform/assets', '/assets');
-  proxy('post', '/platform/assets/:id/complete', '/assets/:id/complete');
-  proxy('get', '/platform/workspace/projects', '/workspace/projects');
-  proxy('post', '/platform/workspace/projects', '/workspace/projects');
-  proxy('get', '/platform/workspace/memory', '/workspace/memory');
-  proxy('post', '/platform/workspace/memory', '/workspace/memory');
-  proxy('delete', '/platform/workspace/memory', '/workspace/memory');
-  proxy('post', '/platform/workspace/outputs', '/workspace/outputs');
-  router.get('/platform/workspace/outputs/:id', requireJwtAuth, async (req, res) => {
+  proxy('get', '/platform/preferences', '/preferences', { private: true });
+  proxy('patch', '/platform/preferences', '/preferences', { private: true });
+  proxy('get', '/platform/sessions', '/sessions', { private: true });
+  proxy('delete', '/platform/sessions', '/sessions', { private: true });
+  proxy('get', '/platform/assets', '/assets', { private: true });
+  proxy('post', '/platform/assets', '/assets', { private: true });
+  proxy('post', '/platform/assets/:id/complete', '/assets/:id/complete', { private: true });
+  proxy('get', '/platform/workspace/projects', '/workspace/projects', { private: true });
+  proxy('post', '/platform/workspace/projects', '/workspace/projects', { private: true });
+  proxy('get', '/platform/workspace/memory', '/workspace/memory', { private: true });
+  proxy('post', '/platform/workspace/memory', '/workspace/memory', { private: true });
+  proxy('delete', '/platform/workspace/memory', '/workspace/memory', { private: true });
+  proxy('post', '/platform/workspace/outputs', '/workspace/outputs', { private: true });
+  router.get('/platform/workspace/outputs/:id', requireJwtAuth, requireAccount, async (req, res) => {
     const outputId = req.params.id;
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(outputId)) {
       return problem(res, 400, 'INVALID_WORKSPACE_OUTPUT');
@@ -399,10 +404,10 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     }
     return res.status(200).send(Buffer.from(bytes));
   });
-  proxy('get', '/platform/contributor/utilization', '/contributor/utilization');
-  proxy('get', '/platform/contributor/ledger', '/contributor/ledger');
-  proxy('get', '/platform/contributor/payouts', '/contributor/payouts');
-  router.get('/platform/economy', requireJwtAuth, async (req, res) => {
+  proxy('get', '/platform/contributor/utilization', '/contributor/utilization', { private: true });
+  proxy('get', '/platform/contributor/ledger', '/contributor/ledger', { private: true });
+  proxy('get', '/platform/contributor/payouts', '/contributor/payouts', { private: true });
+  router.get('/platform/economy', requireJwtAuth, requireAccount, async (req, res) => {
     const session = req.headers.cookie ? cookies.parse(req.headers.cookie)[COOKIE] : undefined;
     if (!session) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
     try {
@@ -411,12 +416,12 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
       return problem(res, 503, 'PLATFORM_UNAVAILABLE');
     }
   });
-  proxy('get', '/platform/capabilities', '/capabilities');
-  proxy('post', '/platform/search', '/search');
-  proxy('post', '/platform/tasks', '/tasks');
-  proxy('get', '/platform/tasks/:id', '/tasks/:id');
-  proxy('post', '/platform/tasks/:id/approvals', '/tasks/:id/approvals');
-  proxy('post', '/platform/tasks/:id/cancel', '/tasks/:id/cancel');
+  proxy('get', '/platform/capabilities', '/capabilities', { private: true });
+  proxy('post', '/platform/search', '/search', { search: true });
+  proxy('post', '/platform/tasks', '/tasks', { private: true });
+  proxy('get', '/platform/tasks/:id', '/tasks/:id', { private: true });
+  proxy('post', '/platform/tasks/:id/approvals', '/tasks/:id/approvals', { private: true });
+  proxy('post', '/platform/tasks/:id/cancel', '/tasks/:id/cancel', { private: true });
 
   return router;
 };

@@ -88,6 +88,11 @@ describe('OBARITO Platform session', () => {
       }),
     );
     expect(req.obaritoActor).toMatchObject({ identityId: actor.id, tenantId: actor.tenantId });
+    expect(mockFindUser).toHaveBeenCalledWith({
+      provider: 'platform',
+      idOnTheSource: actor.id,
+      tenantId: actor.tenantId,
+    });
     expect(req.user.id).toBe('mongo-user');
     expect(req.user.email).toBe('');
     expect(req.authStrategy).toBe('platform');
@@ -153,6 +158,34 @@ describe('OBARITO Platform session', () => {
     expect(next).toHaveBeenCalledWith();
     expect(req.user).toBeUndefined();
     expect(req.obaritoStaleSession).toBe(true);
+  });
+
+  it('forwards a bounded renewed Platform cookie without its upstream domain', async () => {
+    const middleware = createSessionMiddleware({
+      config,
+      fetcher: jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: {
+          getSetCookie: () => [
+            'obarito_session=renewed-session-token-0123456789; Path=/; HttpOnly; Domain=platform.test',
+          ],
+        },
+        json: async () => actor,
+      }),
+    });
+    const req = { headers: { cookie: 'obarito_session=old-session-token-0123456789' } };
+    const res = {
+      append: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+    await middleware(req, res, jest.fn());
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(res.append).toHaveBeenCalledWith(
+      'Set-Cookie',
+      'obarito_session=renewed-session-token-0123456789; Path=/; HttpOnly',
+    );
   });
 
   it('treats an inactive Platform identity as signed out', async () => {

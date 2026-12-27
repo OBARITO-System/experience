@@ -44,7 +44,7 @@ endpoints:
       headers:
         Authorization: Bearer {{LIBRECHAT_OPENID_ACCESS_TOKEN}}
       titleConvo: false
-      vision: false
+      vision: true
       dropParams:
         - temperature
         - top_p

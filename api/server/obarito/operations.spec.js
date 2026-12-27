@@ -1,4 +1,4 @@
-const { historyOf, intent, runOperation } = require('./operations');
+const { historyOf, intent, personalContext, runOperation } = require('./operations');
 jest.mock('~/models', () => ({ getConvosByCursor: jest.fn() }));
 const { getConvosByCursor } = require('~/models');
 
@@ -219,5 +219,34 @@ describe('OBARITO conversational operations', () => {
         { role: 'user', content: 'Current' },
       ]),
     ).toBe('User: Hi\nOBARITO: Hello there');
+  });
+
+  it('keeps guest conversation history without probing private memory storage', async () => {
+    const fetcher = jest.fn();
+    await expect(
+      personalContext({
+        config,
+        fetcher,
+        session: 'guest-session',
+        history: 'User: One\nOBARITO: Two',
+        includeMemory: false,
+      }),
+    ).resolves.toBe('Conversation so far:\nUser: One\nOBARITO: Two');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('orders and bounds a five-turn history by its durable sequence', () => {
+    const messages = [];
+    for (let turn = 1; turn <= 5; turn += 1) {
+      messages.push(
+        { role: 'user', content: `Question ${turn}` },
+        { role: 'assistant', content: `Answer ${turn}` },
+      );
+    }
+    messages.push({ role: 'user', content: 'Question 6' });
+    const history = historyOf(messages);
+    expect(history.indexOf('Question 1')).toBeLessThan(history.indexOf('Question 5'));
+    expect(history).toContain('OBARITO: Answer 5');
+    expect(history).not.toContain('Question 6');
   });
 });

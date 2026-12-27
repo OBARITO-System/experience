@@ -1,5 +1,10 @@
 jest.mock('~/server/middleware', () => ({
-  requireJwtAuth: (_req, _res, next) => next(),
+  requireJwtAuth: (req, _res, next) => {
+    req.user = { id: 'user-1' };
+    req.authStrategy = 'platform';
+    req.obaritoActor = { kind: 'password' };
+    next();
+  },
 }));
 jest.mock('~/server/middleware/requireSameOrigin', () => (_req, _res, next) => next());
 

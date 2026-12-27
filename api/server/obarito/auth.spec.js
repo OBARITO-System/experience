@@ -34,4 +34,30 @@ describe('OBARITO auth selection', () => {
     expect(obarito.requirePlatform(req, {}, next)).toBe(true);
     expect(next).toHaveBeenCalled();
   });
+
+  it('never treats a guest actor as an account', () => {
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const req = {
+      user: { id: 'guest-user' },
+      authStrategy: 'platform',
+      obaritoActor: { kind: 'guest' },
+    };
+    obarito.requireAccount(req, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json).toHaveBeenCalledWith({ code: 'PLATFORM_ACCOUNT_REQUIRED' });
+  });
+
+  it('admits an authenticated Platform account after tenant context', () => {
+    const next = jest.fn();
+    obarito.requireAccount(
+      {
+        user: { id: 'user-1' },
+        authStrategy: 'platform',
+        obaritoActor: { kind: 'password' },
+      },
+      {},
+      next,
+    );
+    expect(next).toHaveBeenCalled();
+  });
 });

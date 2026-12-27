@@ -20,6 +20,7 @@ const config = {
     maxOutputTokens: 4096,
     maxInputTokens: 16000,
     maxCostMinorUnits: 0,
+    maxStreamBytes: 1_000_000,
     timeoutMs: 300000,
   },
   platform: {
@@ -81,6 +82,68 @@ describe('OBARITO inference adapter', () => {
         outputTokenEstimate: 512,
       },
     });
+  });
+
+  it('transports bounded inline attachments without treating them as text history', () => {
+    const request = readRequest(
+      {
+        model: 'obarito-primary',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Read this image' },
+              {
+                type: 'image_url',
+                image_url: { url: 'data:image/png;base64,aW1hZ2U=', detail: 'low' },
+              },
+            ],
+          },
+        ],
+      },
+      config,
+    );
+    expect(request).toMatchObject({
+      text: 'Read this image',
+      history: '',
+      attachments: [
+        {
+          messageIndex: 0,
+          role: 'user',
+          type: 'image_url',
+          image_url: { url: 'data:image/png;base64,aW1hZ2U=', detail: 'low' },
+        },
+      ],
+    });
+    expect(
+      buildRun({
+        actor: {
+          identityId: 'identity-1',
+          tenantId: 'tenant-1',
+          scopes: ['inference:answer'],
+        },
+        config,
+        request,
+        language: 'en',
+      }).input.attachments,
+    ).toEqual(request.attachments);
+    expect(() =>
+      readRequest(
+        {
+          model: 'obarito-primary',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'unsafe URL' },
+                { type: 'image_url', image_url: { url: 'https://private.test/image.png' } },
+              ],
+            },
+          ],
+        },
+        config,
+      ),
+    ).toThrow();
   });
 
   it('creates and immediately verifies an actor, tenant and cookie-bound Platform grant', async () => {

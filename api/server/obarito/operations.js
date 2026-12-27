@@ -446,12 +446,14 @@ const relevant = (items) =>
   items.filter((item) => Number(item?.score) >= MIN_RELEVANCE).slice(0, 3);
 
 /** Personal context sent with an ordinary answer: saved memories and recent turns. */
-const personalContext = async ({ config, fetcher, session, history }) => {
+const personalContext = async ({ config, fetcher, session, history, includeMemory = true }) => {
   let memories = [];
-  try {
-    memories = await listMemories({ config, fetcher, session });
-  } catch {
-    memories = [];
+  if (includeMemory) {
+    try {
+      memories = await listMemories({ config, fetcher, session });
+    } catch {
+      memories = [];
+    }
   }
   const sections = [];
   let budget = MAX_MEMORY_CHARS;

@@ -625,7 +625,19 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
     if (operation && operation.kind !== 'knowledge.discover') {
       if (PRIVATE_OPERATIONS.has(operation.kind) && !isAccount(req)) {
-        return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
+        const result = {
+          schemaVersion: RESULT_VERSION,
+          kind: 'text',
+          id: crypto.randomUUID(),
+          content:
+            'Sign in or create an account to use private Workspace, memory, or Knowledge Economy features. You can keep chatting as a guest.',
+          actions: [],
+          status: 'completed',
+        };
+        const output = directCompletion(result, request.stream);
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
       }
       const session = sessionValue(req);
       if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');

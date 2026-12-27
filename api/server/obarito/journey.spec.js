@@ -254,7 +254,14 @@ describe('OBARITO Living Knowledge Network journey', () => {
     const { state, fetcher } = network();
     const server = app(fetcher);
     const economy = await ask(server, 'guest', 'Show my Knowledge Economy');
-    expect(economy.status).toBe(401);
+    expect(economy.status).toBe(200);
+    expect(resultOf(economy)).toMatchObject({
+      kind: 'text',
+      status: 'completed',
+      actions: [],
+    });
+    expect(resultOf(economy).content).toContain('Sign in or create an account');
+    expect(state.runs).toHaveLength(0);
     const publicAnswer = await ask(server, 'guest', 'Where can I test my well water?');
     expect(publicAnswer.status).toBe(200);
     expect(state.runs.at(-1).actor.subjectId).toBe(actors.guest.identityId);

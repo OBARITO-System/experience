@@ -3,9 +3,9 @@ import type {
   ConversationVoiceStatus,
   IConversationVoiceSession,
 } from '@librechat/data-schemas';
-import { deriveVoiceRoom } from './token';
 import type { MintedVoiceToken, VoiceTokenConfig } from './token';
 import type { VoiceContinuation } from './continuation';
+import { deriveVoiceRoom } from './token';
 
 export type VoiceErrorCode =
   | 'VOICE_NOT_CONFIGURED'
@@ -269,7 +269,6 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       const minted = await deps.mint({
         userId: actor.userId,
         actorId: actor.actorId,
-        actorScopes: actor.scopes,
         tenantId: actor.tenantId,
         conversationId: session.conversationId,
         generationCreatedAt: session.generationCreatedAt,

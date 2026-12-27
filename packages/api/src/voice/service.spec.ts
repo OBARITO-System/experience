@@ -1,6 +1,6 @@
-import { createVoiceService } from './service';
 import type { IConversationVoiceSession } from '@librechat/data-schemas';
 import type { VoiceActor, VoiceStore } from './service';
+import { createVoiceService } from './service';
 
 const actor: VoiceActor = {
   userId: 'user-1',
@@ -151,6 +151,22 @@ describe('voice session lifecycle', () => {
       ok: false,
       error: { code: 'VOICE_SESSION_STALE', status: 409 },
     });
+  });
+
+  it('cancels a claimed session before the worker becomes active', async () => {
+    const { abort, service } = setup();
+    const created = await service.create(actor, target);
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect((await service.claim(created.value.sessionId)).ok).toBe(true);
+
+    const cancelled = await service.cancel(actor, target);
+
+    expect(cancelled).toMatchObject({
+      ok: true,
+      value: { status: 'cancelled', revision: 2 },
+    });
+    expect(abort).not.toHaveBeenCalled();
   });
 
   it('preserves citations and keeps actions proposal-only without returning server secrets', async () => {

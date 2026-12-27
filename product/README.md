@@ -89,7 +89,9 @@ npm run verify:experience
 ```
 
 The command validates this YAML against the product boundary, then runs the focused API and client
-security tests. Platform revocation is rechecked on every Experience API request through `/v1/me`.
+security tests, plus an isolated MongoDB fixture that persists and reopens five ordered guest turns,
+verifies message identity deduplication and attachments, and rejects reads from another account.
+Platform revocation is rechecked on every Experience API request through `/v1/me`.
 Intelligence currently remains unprovisioned outside an explicitly supplied real runtime and
 renders an explicit unavailable state. Knowledge production authentication is not wired, so the
 adapter preserves 503 without substituting data.

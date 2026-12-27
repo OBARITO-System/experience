@@ -72,7 +72,8 @@ function proposal(message: VoiceDurableMessage): VoiceCompletedProposal | undefi
   }
   const raw = text(message.text) ?? text(message.content);
   if (!raw || raw.length === 0) return;
-  const match = [...raw.matchAll(RESULT)].at(-1);
+  const matches = [...raw.matchAll(RESULT)];
+  const match = matches[matches.length - 1];
   if (match) {
     try {
       const parsed = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));

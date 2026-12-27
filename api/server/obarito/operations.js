@@ -5,6 +5,8 @@ const JSON_TYPE = 'application/json';
 const MARKER = /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/g;
 const MAX_HISTORY_CHARS = 6000;
 const MAX_MEMORY_CHARS = 3000;
+const CONVERSATION_ID =
+  /^(?:[a-f0-9]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[17][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 
 const SAVE_MEMORY =
   /^(?:please\s+)?(?:remember|note|keep in mind)(?:\s+that)?[:,]?\s+([\s\S]{2,2000}?)[.!]?$/i;
@@ -314,7 +316,7 @@ const runOperation = async ({ operation, config, fetcher, session, userId }) => 
     const unique = new Map();
     for (const conversation of pages.flatMap((page) => page.conversations ?? [])) {
       const id = text(conversation.conversationId);
-      if (!/^[a-f0-9]{24}$/i.test(id) || unique.has(id)) continue;
+      if (!CONVERSATION_ID.test(id) || unique.has(id)) continue;
       unique.set(id, conversation);
     }
     const conversations = [...unique.values()]

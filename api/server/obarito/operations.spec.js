@@ -110,6 +110,24 @@ describe('OBARITO conversational operations', () => {
     ]);
   });
 
+  it('keeps current UUID conversation identities reopenable', async () => {
+    const id = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b';
+    getConvosByCursor.mockResolvedValueOnce({
+      conversations: [{ conversationId: id, title: 'Current format', updatedAt: '2026-12-15' }],
+    });
+    getConvosByCursor.mockResolvedValueOnce({ conversations: [] });
+    const operation = await runOperation({
+      operation: intent('Show my previous conversations'),
+      config,
+      fetcher: jest.fn(),
+      session: 'token',
+      userId: 'current-user',
+    });
+    expect(operation.content).toEqual([
+      { type: 'conversation', conversationId: id, title: 'Current format' },
+    ]);
+  });
+
   it('returns a typed interface preference change', async () => {
     const operation = intent('Set my theme to dark');
     const response = await runOperation({

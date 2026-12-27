@@ -52,6 +52,7 @@ const commands = [
       'server/obarito/surface.spec.js',
       'server/obarito/operations.spec.js',
       'server/obarito/journey.spec.js',
+      'server/obarito/lifecycle.spec.js',
       'server/obarito/voice.spec.js',
     ],
   },

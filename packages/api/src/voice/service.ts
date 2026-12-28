@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ConversationVoiceStatus, IConversationVoiceSession } from '@librechat/data-schemas';
 import type { MintVoiceTokenInput, MintedVoiceToken, VoiceTokenConfig } from './token';
-import { VoiceGatewayRequestError } from './gateway';
 import type { VoiceGatewayDispatch, VoiceGatewayReadiness } from './gateway';
 import type { VoiceContinuation } from './continuation';
+import { VoiceGatewayRequestError } from './gateway';
 
 export type VoiceErrorCode =
   | 'VOICE_NOT_CONFIGURED'
@@ -165,6 +165,11 @@ const failure = (code: VoiceErrorCode, status: number, detail?: string) => ({
   error: { code, status, ...(detail ? { detail } : {}) },
 });
 
+const providerFailure = (error: unknown) =>
+  error instanceof VoiceGatewayRequestError && error.status >= 400 && error.status < 500
+    ? failure('VOICE_PROVIDER_REJECTED', error.status, error.upstreamDetail)
+    : failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+
 const view = (session: IConversationVoiceSession): VoiceSessionView => ({
   schemaVersion: 1,
   sessionId: session.sessionId,
@@ -287,10 +292,7 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       });
       return { ok: true, value: minted };
     } catch (error) {
-      if (error instanceof VoiceGatewayRequestError && error.status >= 400 && error.status < 500) {
-        return failure('VOICE_PROVIDER_REJECTED', error.status, error.upstreamDetail);
-      }
-      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+      return providerFailure(error);
     }
   };
 
@@ -341,8 +343,8 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
           actor,
         );
         if (!stopped.success) return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
-      } catch {
-        return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+      } catch (error) {
+        return providerFailure(error);
       }
     }
     const timestamp = now();
@@ -406,8 +408,8 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       const readiness = await deps.state(actor, found.value);
       if (readiness.room !== found.value.roomName) return failure('VOICE_SESSION_STALE', 409);
       return { ok: true, value: { ...view(found.value), readiness } };
-    } catch {
-      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    } catch (error) {
+      return providerFailure(error);
     }
   };
 
@@ -443,8 +445,8 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
           state: dispatched.state,
         },
       };
-    } catch {
-      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    } catch (error) {
+      return providerFailure(error);
     }
   };
 

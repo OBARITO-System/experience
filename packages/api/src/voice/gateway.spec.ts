@@ -140,6 +140,26 @@ describe('voice gateway', () => {
     });
   });
 
+  it('rejects a lifecycle 403 from the owner boundary', async () => {
+    const gateway = createVoiceGateway(
+      { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
+      jest.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ code: 'VOICE_FORBIDDEN', detail: 'actor does not own session' }),
+            { status: 403, headers: { 'content-type': 'application/json' } },
+          ),
+      ) as unknown as typeof fetch,
+    );
+
+    await expect(gateway.state(actor, 'session-1')).rejects.toMatchObject({
+      name: VoiceGatewayRequestError.name,
+      status: 403,
+      upstreamCode: 'VOICE_FORBIDDEN',
+      upstreamDetail: 'actor does not own session',
+    });
+  });
+
   it.each([
     ['guest without consent', actor, false, ['inference:answer']],
     ['guest with consent', actor, true, ['inference:answer', 'voice:session']],
@@ -204,7 +224,7 @@ describe('voice gateway', () => {
   );
 
   it('dispatches explicitly and whitelists readiness fields', async () => {
-    const fetcher = jest
+    const mock = jest
       .fn()
       .mockResolvedValueOnce(
         response({
@@ -230,7 +250,9 @@ describe('voice gateway', () => {
           internalUrl: 'ws://livekit:7880',
           token: 'must-not-leak',
         }),
-      ) as unknown as typeof fetch;
+      )
+      .mockResolvedValueOnce(response({ stopped: true }));
+    const fetcher = mock as unknown as typeof fetch;
     const gateway = createVoiceGateway(
       { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
       fetcher,
@@ -241,6 +263,7 @@ describe('voice gateway', () => {
       room: 'voice-room-1',
     });
     const state = await gateway.state(actor, 'session-1');
+    await gateway.stop(actor, 'session-1');
 
     expect(state).toEqual({
       status: 'active',
@@ -255,6 +278,16 @@ describe('voice gateway', () => {
       heartbeatAt: 1000,
     });
     expect(JSON.stringify(state)).not.toMatch(/livekit|must-not-leak/);
+    expect(mock).toHaveBeenCalledTimes(3);
+    for (const [, options] of mock.mock.calls) {
+      expect(JSON.parse(options.body)).toEqual({
+        actor: {
+          subjectId: actor.actorId,
+          tenantId: actor.tenantId,
+          scopes: ['inference:answer', 'voice:session'],
+        },
+      });
+    }
   });
 
   it('rejects a participant token pinned to another room', async () => {

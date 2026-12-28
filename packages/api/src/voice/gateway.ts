@@ -215,7 +215,7 @@ export function createVoiceGateway(
     },
     async dispatch(actor, sessionId) {
       const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/dispatch`, {
-        actor: actorPayload(actor),
+        actor: voiceActorPayload(actor, true),
       });
       const room = text(body.room);
       const workerIdentity = text(body.workerIdentity);
@@ -227,7 +227,7 @@ export function createVoiceGateway(
     },
     async state(actor, sessionId) {
       const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/state`, {
-        actor: actorPayload(actor),
+        actor: voiceActorPayload(actor, true),
       });
       const room = text(body.room);
       const status = text(body.status);
@@ -250,7 +250,7 @@ export function createVoiceGateway(
     },
     async stop(actor, sessionId) {
       const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/stop`, {
-        actor: actorPayload(actor),
+        actor: voiceActorPayload(actor, true),
       });
       return { stopped: body.stopped === true };
     },

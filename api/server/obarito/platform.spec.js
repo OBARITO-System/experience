@@ -182,6 +182,96 @@ describe('OBARITO Platform adapter', () => {
     expect(options.headers).not.toHaveProperty('x-tenant-id');
   });
 
+  it('discovers the exact account-bound personal action facade', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        operations: ['memory.list', 'task.create', 'document.store', 'contribution.draft'],
+      }),
+    });
+    const response = await request(createApp(fetcher))
+      .get('/api/platform/personal/capabilities/actions')
+      .set('Cookie', 'obarito_session=opaque');
+
+    expect(response.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://platform.obarito.test/v1/personal/capabilities/actions',
+      expect.objectContaining({
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          cookie: 'obarito_session=opaque',
+        },
+      }),
+    );
+  });
+
+  it('executes an allowlisted personal action without actor or credential overrides', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 202,
+      headers: { get: () => null },
+      json: async () => ({ operationId: 'operation-1', status: 'accepted' }),
+    });
+    const action = {
+      operationId: 'operation-1',
+      operation: 'task.create',
+      arguments: { title: 'Follow up', conversationId: 'conversation-1' },
+    };
+    const response = await request(createApp(fetcher))
+      .post('/api/platform/personal/capabilities/actions')
+      .set('Cookie', 'obarito_session=opaque')
+      .set('Idempotency-Key', 'operation-1-idempotency-key')
+      .send(action);
+
+    expect(response.status).toBe(202);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://platform.obarito.test/v1/personal/capabilities/actions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          cookie: 'obarito_session=opaque',
+          'content-type': 'application/json',
+          'idempotency-key': 'operation-1-idempotency-key',
+        },
+        body: JSON.stringify(action),
+      }),
+    );
+  });
+
+  it('rejects guest, unkeyed and forged personal actions without upstream calls', async () => {
+    const fetcher = jest.fn();
+    const app = createApp(fetcher);
+    const action = {
+      operationId: 'operation-1',
+      operation: 'memory.save',
+      arguments: { text: 'private memory' },
+    };
+    const guest = await request(app)
+      .post('/api/platform/personal/capabilities/actions')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest')
+      .set('Idempotency-Key', 'operation-1-idempotency-key')
+      .send(action);
+    const unkeyed = await request(app)
+      .post('/api/platform/personal/capabilities/actions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send(action);
+    const forged = await request(app)
+      .post('/api/platform/personal/capabilities/actions')
+      .set('Cookie', 'obarito_session=opaque')
+      .set('Idempotency-Key', 'operation-1-idempotency-key')
+      .send({ ...action, arguments: { tenantId: 'other-tenant' } });
+
+    expect(guest.status).toBe(401);
+    expect(unkeyed.status).toBe(400);
+    expect(forged.status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('rejects guest access to private Workspace and Economy without an upstream call', async () => {
     const fetcher = jest.fn();
     const app = createApp(fetcher);

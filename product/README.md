@@ -15,6 +15,9 @@ OBARITO_KNOWLEDGE_ORIGIN=https://knowledge.example
 OBARITO_MODEL_ID=qwen3-4b-instruct-2507-q4km-b12977-v1
 OBARITO_MODEL_DIGEST=sha256:a8875f43993f8afd91181c42e8a411e29f2828dd6a415e6d7ec9ccb324425110
 OBARITO_VOICE_ENABLED=false
+# Required when voice is enabled; LiveKit API and worker credentials remain inside Intelligence.
+LIVEKIT_WORKER_SECRET=replace-with-at-least-32-random-characters
+LIVEKIT_TOKEN_TTL=5m
 OBARITO_MAX_CONTEXT_CHARS=40000
 OBARITO_MAX_INPUT_TOKENS=16000
 OBARITO_MAX_OUTPUT_TOKENS=4096
@@ -54,8 +57,8 @@ they are public navigation targets.
 
 `api/server/obarito` translates LibreChat's internal OpenAI-compatible call to the implemented
 `POST /v1/inference/runs` JSON contract and its optional lifecycle SSE, event replay and run recovery
-routes. Intelligence HEAD `639ae505c99ebd3482a897cc689eb67c4b761672` passed real artifact-backed JSON,
-SSE and recovery verification with the pinned Qwen manifest. Before each call, Experience requires
+routes. Intelligence HEAD `4b8ae46cc95cc1ee067a27b6fadc6276020d2832` passed 95 JSON, SSE,
+voice-contract and streaming tests in addition to syntax and diff checks. Before each call, Experience requires
 `inference:answer` in server-derived `/v1/me.scopes`, creates a short-lived Platform grant and
 immediately verifies its exact actor, tenant, session and audience. It fails closed on entitlement
 absence, grant denial, mismatch or revocation. A completed proposal is rendered as an inert typed
@@ -70,6 +73,12 @@ route `POST /api/platform/voice/token` accepts `conversationId` and optionally
 `generationCreatedAt`; it requires the same Platform cookie actor and active owned generation as the
 existing lifecycle API, returns only `{ "url": "...", "token": "..." }`, and leaves
 `/api/obarito/v1/voice/*` unchanged.
+
+Authenticated personal operations are discovered and executed through
+`/api/platform/personal/capabilities/actions`, which proxies the exact Platform
+`/v1/personal/capabilities/actions` facade. Experience forwards only the Platform session cookie,
+an explicit idempotency key and a strictly allowlisted operation/argument envelope; actor,
+tenant and credential override fields are rejected.
 
 ## Patch queue
 
@@ -142,8 +151,11 @@ new persisted assistant answer with the revised citation.
 ## Runtime evidence
 
 - 2026-12-14: Intelligence `639ae505c99ebd3482a897cc689eb67c4b761672` was started with the
-  committed Windows llama.cpp bundle and Qwen GGUF. `npm run verify:real-inference` passed actual
-  JSON, lifecycle SSE, stop/recovery behavior and returned the Qwen text in 21.465s.
+- 2026-12-28: Intelligence `4b8ae46cc95cc1ee067a27b6fadc6276020d2832` passed 95 isolated tests
+  (31 AI-runtime, 9 lifecycle, 17 voice-contract, 38 streaming), plus Python/shell syntax and diff
+  checks. Native RTC acceptance remains unclaimed because LiveKit, model and audio fixtures were
+  not available; Experience separately verifies room grants, dispatch readiness, cancellation and
+  reconnect continuation with isolated fixtures.
 - 2026-12-14: the full Experience journey was not claimed. The Platform fixture could not be
   started on this host because its only PostgreSQL instance lacks the required `postgis` and
   `vector` extensions and Docker is unavailable. No entitlement cookie or provider result was

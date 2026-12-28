@@ -96,8 +96,8 @@ describe('OBARITO Search Intelligence commands', () => {
           'if-match': '"7"',
           'x-obarito-consumer-type': 'experience',
           'x-obarito-contributor-id': actor.identityId,
-          'x-obarito-subject-id': actor.identityId,
-          'x-obarito-tenant-id': actor.tenantId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
         }),
         body: expect.stringContaining('"entityId":"entity-1"'),
       }),
@@ -147,8 +147,8 @@ describe('OBARITO Search Intelligence commands', () => {
         headers: expect.objectContaining({
           'if-match': '"8"',
           'x-obarito-contributor-id': actor.identityId,
-          'x-obarito-subject-id': actor.identityId,
-          'x-obarito-tenant-id': actor.tenantId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
         }),
       }),
     );
@@ -188,8 +188,8 @@ describe('OBARITO Search Intelligence commands', () => {
     expect(fetcher.mock.calls[0][1].headers).toMatchObject({
       authorization: `Bearer ${config.knowledge.contributorToken}`,
       'x-obarito-consumer-type': 'experience',
-      'x-obarito-subject-id': actor.identityId,
-      'x-obarito-tenant-id': actor.tenantId,
+      'x-identity-id': actor.identityId,
+      'x-tenant-id': actor.tenantId,
     });
   });
 
@@ -213,8 +213,8 @@ describe('OBARITO Search Intelligence commands', () => {
     const headers = knowledgeHeaders({ config, actor, contributor: true });
     expect(headers).toEqual({
       authorization: `Bearer ${config.knowledge.contributorToken}`,
-      'x-obarito-tenant-id': actor.tenantId,
-      'x-obarito-subject-id': actor.identityId,
+      'x-tenant-id': actor.tenantId,
+      'x-identity-id': actor.identityId,
       'x-obarito-contributor-id': actor.identityId,
       'x-obarito-consumer-type': 'experience',
     });

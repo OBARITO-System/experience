@@ -17,8 +17,9 @@ const knowledgeHeaders = ({ config, actor, user, contributor = false }) => {
   }
   return {
     authorization: `Bearer ${token}`,
-    'x-obarito-tenant-id': actor.tenantId,
-    'x-obarito-subject-id': actor.identityId,
+    'x-identity-id': actor.identityId,
+    'x-tenant-id': actor.tenantId,
+    ...(UUID.test(actor.accountId ?? '') ? { 'x-account-id': actor.accountId } : {}),
     'x-obarito-consumer-type': 'experience',
     ...(contributor ? { 'x-obarito-contributor-id': actor.identityId } : {}),
   };

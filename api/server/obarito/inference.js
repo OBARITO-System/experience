@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const express = require('express');
+const { validateObaritoActions } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 const { isAccount } = require('./auth');
 const { COOKIE, sessionValue } = require('./session');
@@ -15,7 +16,6 @@ const {
 const {
   correctService,
   parseCommand,
-  publishService,
   registerService,
   reviewService,
   searchService,
@@ -31,6 +31,13 @@ const PRIVATE_OPERATIONS = new Set([
   'memory.list',
   'memory.forget',
 ]);
+const PUBLIC_RIGHTS = {
+  retrieve: true,
+  redistribute: true,
+  commercialize: false,
+  train: false,
+  publicAuthorized: true,
+};
 
 const safeError = (res, status, code) =>
   res.status(status).json({ error: { code, type: 'about:blank' } });
@@ -288,7 +295,7 @@ const revokeGrant = async ({ authorization, config, fetcher }) => {
   }
 };
 
-const validResult = (body, runId, config, searchItems = []) => {
+const validResult = (body, runId, config, searchItems = [], actor) => {
   if (
     !body ||
     body.schemaVersion !== '1.0.0' ||
@@ -308,7 +315,6 @@ const validResult = (body, runId, config, searchItems = []) => {
     typeof body.proposal?.content !== 'string' ||
     !Array.isArray(body.proposal?.citations) ||
     !Array.isArray(body.proposal?.actions) ||
-    body.proposal.actions.length !== 0 ||
     !body.proposal.citations.every(
       (citation) =>
         citation &&
@@ -318,6 +324,11 @@ const validResult = (body, runId, config, searchItems = []) => {
   ) {
     return;
   }
+  const actions = validateObaritoActions(body.proposal.actions, {
+    account: Boolean(actor && ['password', 'oidc', 'passkey'].includes(actor.kind)),
+    scopes: Array.isArray(actor?.scopes) ? actor.scopes : [],
+  });
+  if (!actions) return;
   return {
     schemaVersion: RESULT_VERSION,
     kind: 'text',
@@ -331,7 +342,7 @@ const validResult = (body, runId, config, searchItems = []) => {
       );
       return citationOf(hit, citation.sourceId, citation.revisionId);
     }),
-    actions: [],
+    actions,
     status: 'completed',
   };
 };
@@ -602,21 +613,31 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           status: 'completed',
         };
       } else {
-        try {
-          result = await publishService({
-            contribution: {
-              content: operation.content,
-              label: operation.label,
-              language: languageOf(req.get('accept-language')),
-              contributor: actor.displayName,
+        result = {
+          schemaVersion: RESULT_VERSION,
+          kind: 'text',
+          id: crypto.randomUUID(),
+          content:
+            'Review this contribution before continuing. Nothing is public yet; preparing, reviewing, granting public consent, and publishing remain separate actions.',
+          citations: [],
+          actions: [
+            {
+              capability: 'knowledge.contribution.prepare',
+              version: '1',
+              pendingApproval: true,
+              metadata: {
+                kind: 'service',
+                label: operation.label,
+                aliases: [],
+                language: languageOf(req.get('accept-language')),
+                predicate: 'Conversational contribution',
+                value: operation.content,
+                rights: PUBLIC_RIGHTS,
+              },
             },
-            actor,
-            config,
-            fetcher,
-          });
-        } catch (error) {
-          return safeError(res, 503, error.code ?? 'KNOWLEDGE_PUBLICATION_FAILED');
-        }
+          ],
+          status: 'pending',
+        };
       }
       const output = directCompletion(result, request.stream);
       if (!request.stream) return res.status(200).json(output);
@@ -913,7 +934,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
         return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
       }
     }
-    const result = validResult(body, run.runId, config, request.searchItems);
+    const result = validResult(body, run.runId, config, request.searchItems, req.obaritoActor);
     if (!result) return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
     if (result.citations.length === 0 && request.searchItems?.length) {
       result.citations = request.searchItems

@@ -8,7 +8,12 @@ const actor: VoiceActor = {
   tenantId: 'tenant-1',
   scopes: ['inference:answer'],
 };
-const target = { conversationId: 'conversation-1', generationCreatedAt: 1000 };
+const target = {
+  conversationId: 'conversation-1',
+  generationCreatedAt: 1000,
+  captureConsent: true,
+  textFallbackConsent: false,
+};
 const conversation = {
   user: actor.userId,
   tenantId: actor.tenantId,
@@ -144,7 +149,12 @@ describe('voice session lifecycle', () => {
       ok: true,
       value: { status: 'stopped', generationStopped: true },
     });
-    expect(abort).toHaveBeenCalledWith(target.conversationId, target.generationCreatedAt);
+    expect(abort).toHaveBeenCalledWith(
+      target.conversationId,
+      target.generationCreatedAt,
+      expect.objectContaining({ sessionId: created.value.sessionId, status: 'stopped' }),
+      actor,
+    );
     expect(stale).toEqual({
       ok: false,
       error: { code: 'VOICE_SESSION_STALE', status: 409 },

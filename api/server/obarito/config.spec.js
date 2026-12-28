@@ -174,6 +174,26 @@ describe('OBARITO config', () => {
       }),
     ).toThrow('OBARITO_EXPERIENCE_INTERNAL_ORIGIN must differ from DOMAIN_SERVER');
   });
+
+  it('keeps LiveKit credentials with Intelligence when voice is enabled', () => {
+    const voice = getExperienceConfig({
+      ...env,
+      OBARITO_VOICE_ENABLED: 'true',
+      LIVEKIT_WORKER_SECRET: 'w'.repeat(32),
+    }).voice;
+    expect(voice).toEqual({
+      workerSecret: 'w'.repeat(32),
+      tokenTtl: '5m',
+    });
+    expect(() =>
+      getExperienceConfig({
+        ...env,
+        OBARITO_VOICE_ENABLED: 'true',
+        LIVEKIT_API_KEY: 'unused',
+        LIVEKIT_API_SECRET: 'unused',
+      }),
+    ).toThrow('LIVEKIT_WORKER_SECRET is required');
+  });
 });
 
 it('only accepts exact internal endpoints on an opted-in Compose network', () => {

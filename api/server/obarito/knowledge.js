@@ -11,6 +11,7 @@ const MAX_BODY_CHARS = 1024 * 1024;
 const PATHS = new Set([
   '/entities/:id',
   '/entities/:id/claims',
+  '/contributions/:id',
   '/sources/:id',
   '/revisions/:id',
   '/reviews/:id',
@@ -19,6 +20,10 @@ const PATHS = new Set([
 ]);
 
 const id = (value) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+const uuid7 = (value) =>
+  typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const CODE = /^[a-z][a-z0-9_.-]{0,127}$/i;
 
 const renderPath = (template, params) =>
   template.replace(/:([a-z]+)/g, (_match, key) => encodeURIComponent(params[key]));
@@ -28,21 +33,31 @@ const safeCookie = (req) => {
   return typeof value === 'string' && value ? `${COOKIE}=${value}` : undefined;
 };
 
-const readResponse = async (upstream, res) => {
-  if (upstream.status === 404) return res.status(404).json({ code: 'KNOWLEDGE_NOT_FOUND' });
-  if (upstream.status === 409 || upstream.status === 412) {
-    return res.status(upstream.status).json({ code: 'KNOWLEDGE_VERSION_CONFLICT' });
-  }
-  if (upstream.status === 401 || upstream.status === 403) {
-    return res.status(403).json({ code: 'KNOWLEDGE_ACCESS_DENIED' });
-  }
-  if (!upstream.ok) return res.status(503).json({ code: 'KNOWLEDGE_UNAVAILABLE' });
+const failureCode = (status) => {
+  if (status === 404) return 'KNOWLEDGE_NOT_FOUND';
+  if (status === 409 || status === 412) return 'KNOWLEDGE_VERSION_CONFLICT';
+  if (status === 401 || status === 403) return 'KNOWLEDGE_ACCESS_DENIED';
+  return 'KNOWLEDGE_REQUEST_INVALID';
+};
 
+const readResponse = async (upstream, res) => {
   let body;
-  try {
-    body = await upstream.json();
-  } catch {
-    return res.status(502).json({ code: 'INVALID_KNOWLEDGE_RESPONSE' });
+  if (upstream.ok || (upstream.status >= 400 && upstream.status < 500)) {
+    try {
+      body = await upstream.json();
+    } catch {
+      return res.status(502).json({ code: 'INVALID_KNOWLEDGE_RESPONSE' });
+    }
+  }
+  if (!upstream.ok) {
+    if (upstream.status >= 400 && upstream.status < 500) {
+      const code =
+        typeof body?.code === 'string' && CODE.test(body.code)
+          ? body.code
+          : failureCode(upstream.status);
+      return res.status(upstream.status === 401 ? 403 : upstream.status).json({ code });
+    }
+    return res.status(503).json({ code: 'KNOWLEDGE_UNAVAILABLE' });
   }
   if (JSON.stringify(body).length > MAX_BODY_CHARS) {
     return res.status(502).json({ code: 'INVALID_KNOWLEDGE_RESPONSE' });
@@ -82,22 +97,35 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
     return readResponse(upstream, res);
   });
 
-  for (const path of PATHS) {
-    router.get(path, requireJwtAuth, async (req, res) => {
-      if (!id(req.params.id)) return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
-
+  const read = (route, target) => {
+    router.get(route, requireJwtAuth, requireAccount, async (req, res) => {
+      if (
+        route.includes(':id') &&
+        !(route.startsWith('/contributions/') ? uuid7(req.params.id) : id(req.params.id))
+      ) {
+        return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
+      }
+      let auth;
+      try {
+        auth = knowledgeHeaders({ config, actor: req.obaritoActor, user: req.user });
+      } catch {
+        return res.status(401).json({ code: 'KNOWLEDGE_IDENTITY_REQUIRED' });
+      }
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), config.knowledge.timeoutMs);
       let upstream;
       try {
-        upstream = await fetcher(
-          new URL(`/v1/knowledge${renderPath(path, req.params)}`, config.knowledge.origin).href,
-          {
-            headers: { accept: JSON_TYPE },
-            redirect: 'error',
-            signal: controller.signal,
-          },
+        const url = new URL(
+          `/v1/knowledge${renderPath(target, req.params)}`,
+          config.knowledge.origin,
         );
+        const query = req.url.indexOf('?');
+        if (query >= 0) url.search = req.url.slice(query);
+        upstream = await fetcher(url.href, {
+          headers: { accept: JSON_TYPE, ...auth },
+          redirect: 'error',
+          signal: controller.signal,
+        });
       } catch {
         return res.status(503).json({ code: 'KNOWLEDGE_UNAVAILABLE' });
       } finally {
@@ -106,11 +134,18 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
 
       return readResponse(upstream, res);
     });
+  };
+  for (const path of PATHS) {
+    read(path, path);
   }
+  read('/contributors/me/contributions', '/contributors/me/contributions');
 
-  const mutation = (route, target) => {
+  const mutation = (route, target, { versioned = false, contributor = false } = {}) => {
     router.post(route, requireJwtAuth, requireAccount, requireSameOrigin, async (req, res) => {
-      if (req.params.id && !id(req.params.id)) {
+      if (
+        req.params.id &&
+        !(route.startsWith('/contributions/') ? uuid7(req.params.id) : id(req.params.id))
+      ) {
         return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
       }
       const key = req.get('idempotency-key');
@@ -118,7 +153,10 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
       if (!key || !/^[A-Za-z0-9._:-]{16,128}$/.test(key)) {
         return res.status(400).json({ code: 'INVALID_IDEMPOTENCY_KEY' });
       }
-      if (target.includes(':id') && (!ifMatch || !/^"\d+"$/.test(ifMatch))) {
+      if (route === '/contributions/:id/consent' && ifMatch !== undefined) {
+        return res.status(400).json({ code: 'KNOWLEDGE_IF_MATCH_UNSUPPORTED' });
+      }
+      if (versioned && (!ifMatch || !/^"\d+"$/.test(ifMatch))) {
         return res.status(412).json({ code: 'KNOWLEDGE_VERSION_REQUIRED' });
       }
       let auth;
@@ -127,7 +165,7 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
           config,
           actor: req.obaritoActor,
           user: req.user,
-          contributor: ['/entities', '/contributions', '/intake/text'].includes(route),
+          contributor,
         });
       } catch {
         return res.status(401).json({ code: 'KNOWLEDGE_IDENTITY_REQUIRED' });
@@ -162,11 +200,13 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
     });
   };
 
-  mutation('/entities', '/entities');
-  mutation('/contributions', '/contributions');
-  mutation('/intake/text', '/intake/text');
-  mutation('/revisions/:id/reviews', '/revisions/:id/reviews');
-  mutation('/publications/:id/withdraw', '/publications/:id/withdraw');
+  mutation('/entities', '/entities', { contributor: true });
+  mutation('/contributions', '/contributions', { contributor: true });
+  mutation('/contributions/prepare', '/contributions/prepare', { contributor: true });
+  mutation('/contributions/:id/consent', '/contributions/:id/consent', { contributor: true });
+  mutation('/intake/text', '/intake/text', { contributor: true });
+  mutation('/revisions/:id/reviews', '/revisions/:id/reviews', { versioned: true });
+  mutation('/publications/:id/withdraw', '/publications/:id/withdraw', { versioned: true });
 
   return router;
 };

@@ -2,15 +2,23 @@ const crypto = require('crypto');
 const express = require('express');
 const {
   GenerationJobManager,
+  createVoiceGateway,
   createVoiceContinuation,
   createVoiceService,
-  mintVoiceToken,
 } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const db = require('~/models');
 
 const WORKER_SECRET_HEADER = 'x-livekit-worker-secret';
+
+const durationSeconds = (value) => {
+  const match = /^(\d+)(s|m|h)$/.exec(value ?? '');
+  if (!match) return 300;
+  const amount = Number(match[1]);
+  const unit = { h: 3600, m: 60, s: 1 }[match[2]];
+  return amount * unit;
+};
 
 const actor = (req) => ({
   userId: req.user?.id?.toString?.() ?? '',
@@ -42,8 +50,16 @@ const validSecret = (provided, expected) => {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 };
 
-const createService = (config) =>
-  createVoiceService({
+const createService = (config, fetcher = fetch) => {
+  const gateway = createVoiceGateway(
+    {
+      origin: config.gateway.origin,
+      timeoutMs: config.gateway.timeoutMs,
+      ttlSeconds: durationSeconds(config.voice?.tokenTtl),
+    },
+    fetcher,
+  );
+  const voice = createVoiceService({
     config: config.voice,
     store: {
       read: db.getConvoVoiceSession,
@@ -66,12 +82,47 @@ const createService = (config) =>
         conversationId: job.metadata.conversationId ?? conversationId,
       };
     },
-    abort: (conversationId, generationCreatedAt) =>
-      GenerationJobManager.abortJob(conversationId, {
-        expectedCreatedAt: generationCreatedAt,
-        awaitProviderDrain: false,
-      }),
-    mint: mintVoiceToken,
+    abort: async (conversationId, generationCreatedAt, session, actor) => {
+      const [remote, generation] = await Promise.all([
+        gateway.stop(actor, session.sessionId),
+        GenerationJobManager.abortJob(conversationId, {
+          expectedCreatedAt: generationCreatedAt,
+          awaitProviderDrain: false,
+        }),
+      ]);
+      return {
+        success: remote.stopped && generation.success === true,
+        failureReason: generation.failureReason,
+      };
+    },
+    mint: async (input) => {
+      const session = await gateway.create(
+        {
+          userId: input.userId,
+          actorId: input.actorId,
+          tenantId: input.tenantId,
+          scopes: input.scopes ?? [],
+        },
+        {
+          conversationId: input.conversationId,
+          generationCreatedAt: input.generationCreatedAt,
+        },
+        {
+          locale: input.locale,
+          captureConsent: input.captureConsent === true,
+          textFallbackConsent: input.textFallbackConsent === true,
+          continuation: input.continuation,
+        },
+      );
+      return {
+        sessionId: session.sessionId,
+        token: session.token,
+        url: session.serverUrl,
+        roomName: session.room,
+      };
+    },
+    dispatch: (voiceActor, session) => gateway.dispatch(voiceActor, session.sessionId),
+    state: (voiceActor, session) => gateway.state(voiceActor, session.sessionId),
     continuation: async (session) => {
       const [job, messages] = await Promise.all([
         GenerationJobManager.getJob(session.conversationId),
@@ -103,6 +154,8 @@ const createService = (config) =>
       });
     },
   });
+  return voice;
+};
 
 const tokenTarget = async (req) => {
   const conversationId = req.body?.conversationId;
@@ -115,16 +168,29 @@ const tokenTarget = async (req) => {
         typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))
           ? Number(value)
           : Number.NaN,
+      ...(req.body?.locale != null ? { locale: req.body.locale } : {}),
+      ...(req.body?.captureConsent != null ? { captureConsent: req.body.captureConsent } : {}),
+      ...(req.body?.textFallbackConsent != null
+        ? { textFallbackConsent: req.body.textFallbackConsent }
+        : {}),
     };
   }
   const job = await GenerationJobManager.getJob(conversationId);
   if (!job || !Number.isSafeInteger(job.createdAt)) return;
-  return { conversationId, generationCreatedAt: job.createdAt };
+  return {
+    conversationId,
+    generationCreatedAt: job.createdAt,
+    ...(req.body?.locale != null ? { locale: req.body.locale } : {}),
+    ...(req.body?.captureConsent != null ? { captureConsent: req.body.captureConsent } : {}),
+    ...(req.body?.textFallbackConsent != null
+      ? { textFallbackConsent: req.body.textFallbackConsent }
+      : {}),
+  };
 };
 
-const createVoiceTokenRouter = ({ config, service } = {}) => {
+const createVoiceTokenRouter = ({ config, service, fetcher } = {}) => {
   if (!config) throw new Error('OBARITO voice compatibility adapter requires config');
-  const voice = service ?? createService(config);
+  const voice = service ?? createService(config, fetcher);
   const router = express.Router();
 
   router.post('/platform/voice/token', requireJwtAuth, requireSameOrigin, async (req, res) => {
@@ -148,9 +214,9 @@ const createVoiceTokenRouter = ({ config, service } = {}) => {
   return router;
 };
 
-const createVoiceRouter = ({ config, service } = {}) => {
+const createVoiceRouter = ({ config, service, fetcher } = {}) => {
   if (!config) throw new Error('OBARITO voice adapter requires config');
-  const voice = service ?? createService(config);
+  const voice = service ?? createService(config, fetcher);
   const router = express.Router();
 
   const worker = (req, res, next) => {
@@ -169,6 +235,11 @@ const createVoiceRouter = ({ config, service } = {}) => {
       await voice.create(actor(req), {
         conversationId: body.conversationId,
         generationCreatedAt: body.generationCreatedAt,
+        ...(body.locale != null ? { locale: body.locale } : {}),
+        ...(body.captureConsent != null ? { captureConsent: body.captureConsent } : {}),
+        ...(body.textFallbackConsent != null
+          ? { textFallbackConsent: body.textFallbackConsent }
+          : {}),
       }),
     );
   });
@@ -177,6 +248,12 @@ const createVoiceRouter = ({ config, service } = {}) => {
     '/v1/voice/sessions/:conversationId/:generationCreatedAt',
     requireJwtAuth,
     async (req, res) => sendResult(res, await voice.status(actor(req), target(req))),
+  );
+
+  router.post(
+    '/v1/voice/sessions/:conversationId/:generationCreatedAt/dispatch',
+    requireJwtAuth,
+    async (req, res) => sendResult(res, await voice.dispatch(actor(req), target(req))),
   );
 
   router.post(

@@ -267,7 +267,7 @@ describe('OBARITO inference adapter', () => {
     ).toBeUndefined();
   });
 
-  it('maps exact citations and rejects actions or mismatched run identities', () => {
+  it('maps citations, validates approved actions, and rejects mismatched run identities', () => {
     const base = {
       schemaVersion: '1.0.0',
       runId: 'run-1',
@@ -322,6 +322,21 @@ describe('OBARITO inference adapter', () => {
     expect(
       validResult({ ...base, proposal: { ...base.proposal, actions: [{}] } }, 'run-1', config),
     ).toBeUndefined();
+    const action = {
+      capability: 'knowledge.contribution.prepare',
+      version: '1',
+      pendingApproval: true,
+      metadata: { language: 'en', value: 'Verified contribution' },
+    };
+    expect(
+      validResult(
+        { ...base, proposal: { ...base.proposal, actions: [action] } },
+        'run-1',
+        config,
+        [],
+        { kind: 'password', scopes: ['knowledge:contribute'] },
+      )?.actions,
+    ).toEqual([action]);
     expect(validResult(base, 'run-2', config)).toBeUndefined();
   });
 

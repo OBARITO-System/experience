@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 
-const MAX_COMPLETED_TURNS = 32;
+const MAX_COMPLETED_TURNS = 16;
 const MAX_TURN_ID_LENGTH = 128;
 const MAX_PROPOSAL_LENGTH = 16000;
 const MAX_CITATIONS = 64;

@@ -65,8 +65,11 @@ const commands = [
       jest,
       '--runInBand',
       '--coverage=false',
+      'src/obarito.spec.ts',
+      'src/voice/gateway.spec.ts',
       'src/voice/service.spec.ts',
       'src/voice/continuation.spec.ts',
+      'src/voice/token.spec.ts',
     ],
   },
   {

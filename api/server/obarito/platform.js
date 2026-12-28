@@ -1,6 +1,7 @@
 const express = require('express');
 const cookies = require('cookie');
 const { rateLimit } = require('express-rate-limit');
+const { validatePersonalAction } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { isAccount, requireAccount } = require('./auth');
@@ -83,7 +84,7 @@ const proxyResult = async (res, upstream) => {
   }
   if (!upstream.ok) {
     const code =
-      typeof body?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(body.code)
+      typeof body?.code === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(body.code)
         ? body.code
         : 'PLATFORM_REQUEST_REJECTED';
     return res.status(upstream.status).json({ code });
@@ -422,6 +423,41 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     }
   });
   proxy('get', '/platform/capabilities', '/capabilities', { private: true });
+  proxy('get', '/platform/personal/capabilities/actions', '/personal/capabilities/actions', {
+    private: true,
+  });
+  router.post(
+    '/platform/personal/capabilities/actions',
+    requireJwtAuth,
+    requireAccount,
+    requireSameOrigin,
+    async (req, res) => {
+      const key = req.get('idempotency-key');
+      if (!key || !/^[A-Za-z0-9._:-]{16,128}$/.test(key)) {
+        return problem(res, 400, 'INVALID_IDEMPOTENCY_KEY');
+      }
+      const action = validatePersonalAction(req.body);
+      if (!action) return problem(res, 400, 'INVALID_PERSONAL_ACTION');
+      const cookie = safeCookie(req);
+      if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+      let upstream;
+      try {
+        upstream = await fetcher(
+          new URL('/v1/personal/capabilities/actions', config.platform.origin).href,
+          {
+            method: 'POST',
+            headers: proxyHeaders(req, cookie),
+            body: JSON.stringify(action),
+            redirect: 'error',
+            signal: AbortSignal.timeout(config.platform.timeoutMs),
+          },
+        );
+      } catch {
+        return problem(res, 503, 'PLATFORM_UNAVAILABLE');
+      }
+      return proxyResult(res, upstream);
+    },
+  );
   proxy('post', '/platform/search', '/search', { search: true });
   proxy('post', '/platform/tasks', '/tasks', { private: true });
   proxy('get', '/platform/tasks/:id', '/tasks/:id', { private: true });

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { AccessToken, RoomAgentDispatch, RoomConfiguration } from 'livekit-server-sdk';
+import { AccessToken } from 'livekit-server-sdk';
+import type { VoiceContinuation } from './continuation';
 
 const ROOM_PREFIX = 'lc-voice-';
 
@@ -14,14 +15,20 @@ export interface VoiceTokenConfig {
 export interface MintVoiceTokenInput {
   userId: string;
   actorId: string;
+  scopes?: string[];
   tenantId: string;
   conversationId: string;
   generationCreatedAt: number;
   sessionId: string;
   config: VoiceTokenConfig;
+  locale?: string;
+  captureConsent?: boolean;
+  textFallbackConsent?: boolean;
+  continuation?: VoiceContinuation;
 }
 
 export interface MintedVoiceToken {
+  sessionId?: string;
   token: string;
   url: string;
   roomName: string;
@@ -34,6 +41,7 @@ export function deriveVoiceRoom(input: Omit<MintVoiceTokenInput, 'config'>): str
     input.actorId,
     input.conversationId,
     input.generationCreatedAt,
+    input.sessionId,
   ].join('\0');
   return `${ROOM_PREFIX}${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
 }
@@ -49,16 +57,8 @@ export async function mintVoiceToken(input: MintVoiceTokenInput): Promise<Minted
     roomJoin: true,
     canPublish: true,
     canSubscribe: true,
-    canPublishData: true,
+    canPublishData: false,
     canUpdateOwnMetadata: false,
-  });
-  token.roomConfig = new RoomConfiguration({
-    agents: [
-      new RoomAgentDispatch({
-        agentName: input.config.agentName,
-        metadata: JSON.stringify({ sessionId: input.sessionId }),
-      }),
-    ],
   });
   return {
     token: await token.toJwt(),

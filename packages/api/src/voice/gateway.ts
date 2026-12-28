@@ -1,0 +1,206 @@
+import { Buffer } from 'node:buffer';
+import type { VoiceContinuation } from './continuation';
+import type { VoiceActor } from './service';
+
+const SCHEMA_VERSION = '1.1.0';
+
+type Fetch = typeof globalThis.fetch;
+
+export interface VoiceGatewayConfig {
+  origin: string;
+  timeoutMs: number;
+  ttlSeconds: number;
+}
+
+export interface VoiceGatewayTarget {
+  conversationId: string;
+  generationCreatedAt: number;
+}
+
+export interface VoiceGatewayCreate {
+  sessionId: string;
+  room: string;
+  serverUrl: string;
+  token: string;
+  status?: string;
+}
+
+export interface VoiceGatewayDispatch {
+  status: 'accepted';
+  sessionId: string;
+  room: string;
+  workerIdentity: string;
+  state: string;
+}
+
+export interface VoiceGatewayReadiness {
+  status: string;
+  room: string;
+  workerIdentity: string;
+  dispatchAccepted: boolean;
+  roomJoined: boolean;
+  sttReady: boolean;
+  ttsReady: boolean;
+  modelReady: boolean;
+  heartbeatFresh: boolean;
+  heartbeatAt?: number;
+}
+
+export interface VoiceGateway {
+  create(
+    actor: VoiceActor,
+    target: VoiceGatewayTarget,
+    options: {
+      locale?: string;
+      captureConsent: boolean;
+      textFallbackConsent: boolean;
+      continuation?: VoiceContinuation;
+    },
+  ): Promise<VoiceGatewayCreate>;
+  dispatch(actor: VoiceActor, sessionId: string): Promise<VoiceGatewayDispatch>;
+  state(actor: VoiceActor, sessionId: string): Promise<VoiceGatewayReadiness>;
+  stop(actor: VoiceActor, sessionId: string): Promise<{ stopped: boolean }>;
+}
+
+const actorPayload = (actor: VoiceActor) => ({
+  subjectId: actor.actorId,
+  tenantId: actor.tenantId,
+  scopes: actor.scopes,
+});
+
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  value != null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+const text = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : undefined;
+
+const token = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 && value.length <= 4096 ? value : undefined;
+
+const boolean = (value: unknown): boolean => value === true;
+
+const number = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const protocolUrl = (origin: string, path: string): string => new URL(path, origin).href;
+
+const participantToken = (token: string, room: string, identity: string): void => {
+  let claims: Record<string, unknown>;
+  try {
+    claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
+  } catch {
+    throw new Error('Voice gateway returned an invalid participant token');
+  }
+  const grants = object(claims.video);
+  if (
+    claims.sub !== identity ||
+    grants?.room !== room ||
+    grants?.roomJoin !== true ||
+    grants?.canPublish !== true ||
+    grants?.canSubscribe !== true ||
+    grants?.canPublishData === true ||
+    grants?.roomAdmin === true ||
+    grants?.roomRecord === true ||
+    !Array.isArray(grants?.canPublishSources) ||
+    grants.canPublishSources.length !== 1 ||
+    grants.canPublishSources[0] !== 'microphone'
+  ) {
+    throw new Error('Voice gateway returned an invalid participant grant');
+  }
+};
+
+export function createVoiceGateway(
+  config: VoiceGatewayConfig,
+  fetcher: Fetch = fetch,
+): VoiceGateway {
+  const call = async (
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => {
+    const response = await fetcher(protocolUrl(config.origin, path), {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
+    if (!response.ok) throw new Error(`Voice gateway request failed with ${response.status}`);
+    const value = object(await response.json());
+    if (!value) throw new Error('Voice gateway returned an invalid response');
+    return value;
+  };
+
+  return {
+    async create(actor, target, options) {
+      const body = await call('/v1/voice/sessions', {
+        schemaVersion: SCHEMA_VERSION,
+        actor: actorPayload(actor),
+        conversationId: target.conversationId,
+        generationId: String(target.generationCreatedAt),
+        locale: options.locale ?? 'en',
+        captureConsent: options.captureConsent,
+        ttlSeconds: config.ttlSeconds,
+        textFallbackConsent: options.textFallbackConsent,
+        ...(options.continuation ? { continuation: options.continuation } : {}),
+      });
+      const sessionId = text(body.sessionId);
+      const room = text(body.room);
+      const serverUrl = text(body.serverUrl);
+      const participant = token(body.token);
+      if (!sessionId || !room || !serverUrl || !participant) {
+        throw new Error('Voice gateway returned an incomplete session');
+      }
+      participantToken(participant, room, actor.actorId);
+      return {
+        sessionId,
+        room,
+        serverUrl,
+        token: participant,
+        ...(text(body.status) ? { status: text(body.status) } : {}),
+      };
+    },
+    async dispatch(actor, sessionId) {
+      const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/dispatch`, {
+        actor: actorPayload(actor),
+      });
+      const room = text(body.room);
+      const workerIdentity = text(body.workerIdentity);
+      const state = text(body.state);
+      if (body.status !== 'accepted' || !room || !workerIdentity || !state) {
+        throw new Error('Voice gateway returned an incomplete dispatch');
+      }
+      return { status: 'accepted', sessionId, room, workerIdentity, state };
+    },
+    async state(actor, sessionId) {
+      const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/state`, {
+        actor: actorPayload(actor),
+      });
+      const room = text(body.room);
+      const status = text(body.status);
+      const workerIdentity = text(body.workerIdentity);
+      if (!room || !status || !workerIdentity) {
+        throw new Error('Voice gateway returned an incomplete state');
+      }
+      return {
+        status,
+        room,
+        workerIdentity,
+        dispatchAccepted: boolean(body.dispatchAccepted),
+        roomJoined: boolean(body.roomJoined),
+        sttReady: boolean(body.sttReady),
+        ttsReady: boolean(body.ttsReady),
+        modelReady: boolean(body.modelReady),
+        heartbeatFresh: boolean(body.heartbeatFresh),
+        ...(number(body.heartbeatAt) != null ? { heartbeatAt: number(body.heartbeatAt) } : {}),
+      };
+    },
+    async stop(actor, sessionId) {
+      const body = await call(`/v1/voice/sessions/${encodeURIComponent(sessionId)}/stop`, {
+        actor: actorPayload(actor),
+      });
+      return { stopped: body.stopped === true };
+    },
+  };
+}

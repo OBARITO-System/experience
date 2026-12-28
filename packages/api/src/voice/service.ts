@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ConversationVoiceStatus, IConversationVoiceSession } from '@librechat/data-schemas';
-import type { MintedVoiceToken, VoiceTokenConfig } from './token';
+import type { MintVoiceTokenInput, MintedVoiceToken, VoiceTokenConfig } from './token';
+import type { VoiceGatewayDispatch, VoiceGatewayReadiness } from './gateway';
 import type { VoiceContinuation } from './continuation';
-import { deriveVoiceRoom } from './token';
 
 export type VoiceErrorCode =
   | 'VOICE_NOT_CONFIGURED'
@@ -29,6 +29,9 @@ export interface VoiceActor {
 export interface VoiceTarget {
   conversationId: string;
   generationCreatedAt: number;
+  locale?: string;
+  captureConsent?: boolean;
+  textFallbackConsent?: boolean;
 }
 
 interface Generation {
@@ -83,18 +86,16 @@ export interface VoiceServiceDeps {
   abort: (
     conversationId: string,
     generationCreatedAt: number,
+    session: IConversationVoiceSession,
+    actor: VoiceActor,
   ) => Promise<{ success: boolean; failureReason?: string }>;
-  mint: (
-    input: {
-      userId: string;
-      actorId: string;
-      tenantId: string;
-      conversationId: string;
-      generationCreatedAt: number;
-      sessionId: string;
-    } & { config: VoiceTokenConfig },
-  ) => Promise<MintedVoiceToken>;
+  mint: (input: MintVoiceTokenInput) => Promise<MintedVoiceToken>;
   continuation?: (session: IConversationVoiceSession) => Promise<VoiceContinuation | undefined>;
+  dispatch?: (
+    actor: VoiceActor,
+    session: IConversationVoiceSession,
+  ) => Promise<VoiceGatewayDispatch>;
+  state?: (actor: VoiceActor, session: IConversationVoiceSession) => Promise<VoiceGatewayReadiness>;
   id?: () => string;
   now?: () => number;
 }
@@ -129,7 +130,19 @@ export interface VoiceClaim {
 
 export interface VoiceService {
   create: (actor: VoiceActor, target: VoiceTarget) => Promise<VoiceResult<VoiceSessionCreated>>;
-  status: (actor: VoiceActor, target: VoiceTarget) => Promise<VoiceResult<VoiceSessionView>>;
+  status: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<VoiceResult<VoiceSessionView & { readiness?: VoiceGatewayReadiness }>>;
+  dispatch: (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ) => Promise<
+    VoiceResult<
+      VoiceSessionView &
+        Omit<VoiceGatewayDispatch, 'status' | 'sessionId'> & { dispatchStatus: 'accepted' }
+    >
+  >;
   stop: (
     actor: VoiceActor,
     target: VoiceTarget,
@@ -245,67 +258,113 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
     return { ok: true, conversation, generation };
   };
 
-  const mintSession = async (
+  const issueToken = async (
     actor: VoiceActor,
-    session: IConversationVoiceSession,
-  ): Promise<VoiceResult<VoiceSessionCreated>> => {
+    session: Pick<
+      IConversationVoiceSession,
+      'userId' | 'actorId' | 'tenantId' | 'conversationId' | 'generationCreatedAt' | 'sessionId'
+    >,
+    options: Pick<VoiceTarget, 'locale' | 'captureConsent' | 'textFallbackConsent'>,
+    continuation?: VoiceContinuation,
+  ): Promise<VoiceResult<MintedVoiceToken>> => {
     if (!deps.config) return failure('VOICE_NOT_CONFIGURED', 503);
     try {
       const minted = await deps.mint({
         userId: actor.userId,
         actorId: actor.actorId,
+        scopes: actor.scopes,
         tenantId: actor.tenantId,
         conversationId: session.conversationId,
         generationCreatedAt: session.generationCreatedAt,
         sessionId: session.sessionId,
         config: deps.config,
+        locale: options.locale,
+        captureConsent: options.captureConsent,
+        textFallbackConsent: options.textFallbackConsent,
+        continuation,
       });
-      return {
-        ok: true,
-        value: {
-          ...view(session),
-          token: minted.token,
-          url: minted.url,
-          roomName: minted.roomName,
-        },
-      };
+      return { ok: true, value: minted };
     } catch {
       return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
     }
   };
 
+  const tokenValue = (
+    session: IConversationVoiceSession,
+    minted: MintedVoiceToken,
+  ): VoiceSessionCreated => ({
+    ...view(session),
+    token: minted.token,
+    url: minted.url,
+    roomName: minted.roomName,
+  });
+
   const create = async (
     actor: VoiceActor,
     target: VoiceTarget,
   ): Promise<VoiceResult<VoiceSessionCreated>> => {
+    if (
+      target.captureConsent !== true ||
+      (target.textFallbackConsent != null && typeof target.textFallbackConsent !== 'boolean') ||
+      (target.locale != null &&
+        (typeof target.locale !== 'string' ||
+          !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(target.locale)))
+    ) {
+      return failure('VOICE_REQUEST_INVALID', 400);
+    }
     const authorized = await authorize(actor, target);
     if (!authorized.ok) return authorized;
     const current = await deps.store.read(actor.userId, actor.tenantId, target.conversationId);
     if (current?.generationCreatedAt === target.generationCreatedAt) {
-      return mintSession(actor, current);
+      const continuation = await deps.continuation?.(current);
+      const minted = await issueToken(actor, current, target, continuation);
+      if (!minted.ok) return minted;
+      if (
+        (minted.value.sessionId != null && minted.value.sessionId !== current.sessionId) ||
+        minted.value.roomName !== current.roomName
+      ) {
+        return failure('VOICE_SESSION_STALE', 409);
+      }
+      return { ok: true, value: tokenValue(current, minted.value) };
+    }
+    if (current && ACTIVE.includes(current.status)) {
+      try {
+        const stopped = await deps.abort(
+          current.conversationId,
+          current.generationCreatedAt,
+          current,
+          actor,
+        );
+        if (!stopped.success) return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+      } catch {
+        return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+      }
     }
     const timestamp = now();
-    const session: IConversationVoiceSession = {
+    const sessionId = id();
+    const pending: IConversationVoiceSession = {
       schemaVersion: 1,
-      sessionId: id(),
+      sessionId,
       userId: actor.userId,
       actorId: actor.actorId,
       actorScopes: [...actor.scopes],
       tenantId: actor.tenantId,
       conversationId: target.conversationId,
       generationCreatedAt: target.generationCreatedAt,
-      roomName: deriveVoiceRoom({
-        userId: actor.userId,
-        actorId: actor.actorId,
-        tenantId: actor.tenantId,
-        conversationId: target.conversationId,
-        generationCreatedAt: target.generationCreatedAt,
-        sessionId: '',
-      }),
+      roomName: '',
       status: 'created',
       revision: 0,
       createdAt: timestamp,
       updatedAt: timestamp,
+    };
+    const continuation = await deps.continuation?.(pending);
+    const minted = await issueToken(actor, pending, target, continuation);
+    if (!minted.ok) return minted;
+    const authoritativeSessionId = minted.value.sessionId ?? sessionId;
+    const session: IConversationVoiceSession = {
+      ...pending,
+      sessionId: authoritativeSessionId,
+      roomName: minted.value.roomName,
     };
     const stored = await deps.store.create(
       actor.userId,
@@ -321,16 +380,67 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
     ) {
       return failure('VOICE_SESSION_STALE', 409);
     }
-    return mintSession(actor, stored.value);
+    if (
+      stored.value.sessionId !== authoritativeSessionId ||
+      stored.value.roomName !== minted.value.roomName
+    ) {
+      return failure('VOICE_SESSION_STALE', 409);
+    }
+    return { ok: true, value: tokenValue(stored.value, minted.value) };
   };
 
   const status = async (
     actor: VoiceActor,
     target: VoiceTarget,
-  ): Promise<VoiceResult<VoiceSessionView>> => {
+  ): Promise<VoiceResult<VoiceSessionView & { readiness?: VoiceGatewayReadiness }>> => {
     if (!validTarget(target)) return failure('VOICE_REQUEST_INVALID', 400);
     const found = await targetSession(actor, target);
-    return found.ok ? { ok: true, value: view(found.value) } : found;
+    if (!found.ok) return found;
+    if (!deps.state) return { ok: true, value: view(found.value) };
+    try {
+      const readiness = await deps.state(actor, found.value);
+      if (readiness.room !== found.value.roomName) return failure('VOICE_SESSION_STALE', 409);
+      return { ok: true, value: { ...view(found.value), readiness } };
+    } catch {
+      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    }
+  };
+
+  const dispatch = async (
+    actor: VoiceActor,
+    target: VoiceTarget,
+  ): Promise<
+    VoiceResult<
+      VoiceSessionView &
+        Omit<VoiceGatewayDispatch, 'status' | 'sessionId'> & { dispatchStatus: 'accepted' }
+    >
+  > => {
+    if (!validTarget(target)) return failure('VOICE_REQUEST_INVALID', 400);
+    const found = await targetSession(actor, target);
+    if (!found.ok) return found;
+    if (!ACTIVE.includes(found.value.status)) return failure('VOICE_SESSION_STALE', 409);
+    if (!deps.dispatch) return failure('VOICE_NOT_CONFIGURED', 503);
+    try {
+      const dispatched = await deps.dispatch(actor, found.value);
+      if (
+        dispatched.sessionId !== found.value.sessionId ||
+        dispatched.room !== found.value.roomName
+      ) {
+        return failure('VOICE_SESSION_STALE', 409);
+      }
+      return {
+        ok: true,
+        value: {
+          ...view(found.value),
+          dispatchStatus: dispatched.status,
+          room: dispatched.room,
+          workerIdentity: dispatched.workerIdentity,
+          state: dispatched.state,
+        },
+      };
+    } catch {
+      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    }
   };
 
   const transition = async (
@@ -372,11 +482,20 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
   ): Promise<VoiceResult<VoiceSessionView & { generationStopped: boolean }>> => {
     const stopped = await transition(actor, target, ACTIVE, 'stopped');
     if (!stopped.ok) return stopped;
-    const abort = await deps.abort(target.conversationId, target.generationCreatedAt);
-    return {
-      ok: true,
-      value: { ...view(stopped.value), generationStopped: abort.success },
-    };
+    try {
+      const abort = await deps.abort(
+        target.conversationId,
+        target.generationCreatedAt,
+        stopped.value,
+        actor,
+      );
+      return {
+        ok: true,
+        value: { ...view(stopped.value), generationStopped: abort.success },
+      };
+    } catch {
+      return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+    }
   };
 
   const cancel = async (
@@ -447,5 +566,5 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
     return active ? { ok: true, value: view(active) } : failure('VOICE_SESSION_STALE', 409);
   };
 
-  return { create, status, stop, cancel, claim, callback };
+  return { create, status, dispatch, stop, cancel, claim, callback };
 }

@@ -267,7 +267,7 @@ describe('OBARITO Living Knowledge Network journey', () => {
     expect(state.runs.at(-1).actor.subjectId).toBe(actors.guest.identityId);
   });
 
-  it('publishes in conversation, is discovered by a guest with attribution and is credited', async () => {
+  it('returns a reviewable proposal before guest-grounded publication use', async () => {
     const { state, fetcher } = network();
     const server = app(fetcher);
 
@@ -277,25 +277,29 @@ describe('OBARITO Living Knowledge Network journey', () => {
       'Publish: The Mirpur community clinic tests well water for arsenic free of charge on Saturdays.',
     );
     expect(published.status).toBe(200);
-    expect(resultOf(published).content).toContain('Published to the Living Knowledge Network');
-    expect(state.knowledgeCalls.map((call) => call.pathname)).toEqual([
-      '/v1/knowledge/entities',
-      '/v1/knowledge/intake/text',
-      '/v1/knowledge/revisions/revision-1/reviews',
-    ]);
-    for (const call of state.knowledgeCalls) {
-      expect(call.headers).toMatchObject({
-        authorization: `Bearer ${TOKEN}`,
-        'x-obarito-contributor-id': actors.amina.identityId,
-      });
-    }
-    expect(state.knowledgeCalls[0].body.label).toBe('The Mirpur community clinic');
-    expect(state.knowledgeCalls[1].body).toMatchObject({
-      predicate: 'Contributed by Amina',
-      attribution: 'Contributed to OBARITO by Amina',
-      rights: { redistribute: true, publicAuthorized: true },
+    expect(resultOf(published)).toMatchObject({
+      status: 'pending',
+      actions: [
+        {
+          capability: 'knowledge.contribution.prepare',
+          version: '1',
+          pendingApproval: true,
+          metadata: {
+            label: 'The Mirpur community clinic',
+            rights: { redistribute: true, publicAuthorized: true },
+          },
+        },
+      ],
     });
-    expect(state.knowledgeCalls[2].body).toMatchObject({ decision: 'approve', audience: 'public' });
+    expect(state.knowledgeCalls).toEqual([]);
+    state.documents.push({
+      id: 'document-1',
+      ownerId: actors.amina.identityId,
+      audience: 'public',
+      title: 'The Mirpur community clinic',
+      snippet:
+        'Contributed by Amina: The Mirpur community clinic tests well water for arsenic free of charge on Saturdays.',
+    });
 
     const answered = await ask(server, 'guest', 'Where can I test my well water for arsenic?');
     expect(answered.status).toBe(200);

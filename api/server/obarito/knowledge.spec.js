@@ -10,7 +10,11 @@ jest.mock('~/server/middleware', () => ({
     req.authStrategy = 'platform';
     req.obaritoActor = req.get('x-test-missing')
       ? undefined
-      : { kind: 'password', identityId, tenantId };
+      : {
+          kind: req.get('x-test-guest') ? 'guest' : 'password',
+          identityId,
+          tenantId,
+        };
     next();
   },
 }));
@@ -87,6 +91,19 @@ describe('OBARITO Knowledge adapter', () => {
     expect(fetcher.mock.calls[0][1].headers).toEqual({ accept: 'application/json' });
   });
 
+  it('denies guest access to private contributor routes', async () => {
+    const fetcher = jest.fn();
+    const app = express();
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    const response = await request(app)
+      .get('/api/obarito/knowledge/contributors/me/contributions')
+      .set('x-test-guest', 'true');
+
+    expect(response.status).toBe(401);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('forwards an exact review with idempotency and version, then preserves ETag', async () => {
     const fetcher = jest.fn().mockResolvedValue({
       ok: true,
@@ -117,8 +134,8 @@ describe('OBARITO Knowledge adapter', () => {
           'idempotency-key': '12345678-1234-1234-1234-123456789012',
           'if-match': '"1"',
           'x-obarito-consumer-type': 'experience',
-          'x-obarito-subject-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
-          'x-obarito-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+          'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+          'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
         }),
       }),
     );
@@ -163,9 +180,47 @@ describe('OBARITO Knowledge adapter', () => {
     expect(response.status).toBe(201);
     expect(response.text).not.toContain(config.knowledge.contributorToken);
     expect(fetcher.mock.calls[0][1].headers).toMatchObject({
-      'x-obarito-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
-      'x-obarito-subject-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+      'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+      'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
     });
+  });
+
+  it('prepares, consents, and reads contributor lifecycle records with derived identity', async () => {
+    const contributionId = '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde';
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ id: 'contribution-1', state: 'pending' }),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    for (const path of [
+      '/api/obarito/knowledge/contributions/prepare',
+      `/api/obarito/knowledge/contributions/${contributionId}/consent`,
+    ]) {
+      const response = await request(app)
+        .post(path)
+        .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+        .send({ publicRetrieval: true });
+      expect(response.status).toBe(200);
+    }
+    const list = await request(app).get('/api/obarito/knowledge/contributors/me/contributions');
+    const detail = await request(app).get(`/api/obarito/knowledge/contributions/${contributionId}`);
+
+    expect(list.status).toBe(200);
+    expect(detail.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    for (const [, init] of fetcher.mock.calls) {
+      expect(init.headers).toMatchObject({
+        authorization: `Bearer ${config.knowledge.contributorToken}`,
+        'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+        'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+        'x-obarito-consumer-type': 'experience',
+      });
+    }
   });
 
   it('does not invent a response when production Knowledge auth is unavailable', async () => {
@@ -180,5 +235,9 @@ describe('OBARITO Knowledge adapter', () => {
     const response = await request(app).get('/api/obarito/knowledge/entities/entity-1');
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ code: 'KNOWLEDGE_UNAVAILABLE' });
+    expect(fetcher.mock.calls[0][1].headers).toMatchObject({
+      authorization: `Bearer ${config.knowledge.contributorToken}`,
+      'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+    });
   });
 });

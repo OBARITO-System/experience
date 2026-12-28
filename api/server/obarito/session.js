@@ -1,11 +1,13 @@
 const crypto = require('crypto');
 const cookies = require('cookie');
+const { rateLimit } = require('express-rate-limit');
 const { tenantContextMiddleware } = require('@librechat/api');
 const { SystemRoles } = require('librechat-data-provider');
 const { createUserIfAbsent, findUser } = require('~/models');
 
 const COOKIE = 'obarito_session';
 const IDENTITY_HEADERS = ['x-identity-id', 'x-account-id', 'x-tenant-id', 'x-user-id'];
+const GUEST_DEVICE = { name: 'OBARITO Web', platform: 'web' };
 
 const text = (value, max = 512) =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= max
@@ -130,6 +132,65 @@ const forwardSessionCookies = (upstream, res) => {
   }
 };
 
+const guestSession = (upstream) => {
+  for (const value of sessionCookies(upstream)) {
+    const pair = value.split(';', 1)[0];
+    const index = pair.indexOf('=');
+    return pair.slice(index + 1).trim();
+  }
+};
+
+const bindSession = (req, session) => {
+  const values = typeof req.headers.cookie === 'string' ? req.headers.cookie.split(';') : [];
+  const cookies = values
+    .map((value) => value.trim())
+    .filter((value) => value && value.slice(0, value.indexOf('=')) !== COOKIE);
+  req.headers.cookie = [...cookies, `${COOKIE}=${session}`].join('; ');
+};
+
+const guestLocale = (value) => {
+  const candidate = typeof value === 'string' ? value.split(',')[0]?.split(';')[0]?.trim() : '';
+  return candidate &&
+    /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(candidate) &&
+    candidate.length <= 35
+    ? candidate
+    : undefined;
+};
+
+const attachGuestSession = async ({ req, res, config, fetcher }) => {
+  let upstream;
+  try {
+    const locale = guestLocale(req.get?.('accept-language') ?? req.headers['accept-language']);
+    upstream = await fetcher(config.platform.guestUrl, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ ...(locale ? { locale } : {}), device: GUEST_DEVICE }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(config.platform.timeoutMs),
+    });
+  } catch {
+    return { status: 503, code: 'PLATFORM_UNAVAILABLE' };
+  }
+  if (!upstream.ok) return { status: 503, code: 'PLATFORM_UNAVAILABLE' };
+  const session = guestSession(upstream);
+  if (!session) return { status: 502, code: 'PLATFORM_GUEST_SESSION_INVALID' };
+  const resolved = await resolveActor({ session, config, fetcher });
+  if (!resolved.actor) return resolved;
+  const attached = await attachActor(req, res, { actor: resolved.actor, session, config });
+  if (!attached) return { status: 503, code: 'EXPERIENCE_IDENTITY_UNAVAILABLE' };
+  bindSession(req, session);
+  forwardSessionCookies(upstream, res);
+  for (const value of resolved.cookies ?? []) {
+    if (typeof res.append === 'function') res.append('Set-Cookie', value);
+  }
+  return { actor: resolved.actor };
+};
+
+const guestEntry = (req) =>
+  (req.method === 'GET' && req.path === '/obarito/v1/status') ||
+  (req.method === 'POST' &&
+    ['/obarito/v1/chat/completions', '/agents/chat/OBARITO'].includes(req.path));
+
 const resolveActor = async ({ session, config, fetcher }) => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.platform.timeoutMs);
@@ -201,16 +262,45 @@ const attachActor = (req, res, { actor, session, config }) =>
 
 const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
   if (!config) throw new Error('OBARITO session adapter requires config');
+  const guestLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) => respond(res, 429, 'TOO_MANY_ATTEMPTS'),
+  });
 
   return async (req, res, next) => {
     stripIdentityHeaders(req.headers);
     const session = sessionValue(req);
-    if (!session) return next();
+    if (!session) {
+      if (!guestEntry(req)) return next();
+      return guestLimiter(req, res, async () => {
+        try {
+          const guest = await attachGuestSession({ req, res, config, fetcher });
+          if (!guest.actor) return respond(res, guest.status, guest.code);
+          return next();
+        } catch (error) {
+          return next(error);
+        }
+      });
+    }
 
     const resolved = await resolveActor({ session, config, fetcher });
     if (resolved.stale) {
       // An expired or revoked session continues unauthenticated so sign-in and guest access work.
       res.clearCookie(COOKIE, { path: '/' });
+      if (guestEntry(req)) {
+        return guestLimiter(req, res, async () => {
+          try {
+            const guest = await attachGuestSession({ req, res, config, fetcher });
+            if (!guest.actor) return respond(res, guest.status, guest.code);
+            return next();
+          } catch (error) {
+            return next(error);
+          }
+        });
+      }
       req.obaritoStaleSession = true;
       return next();
     }
@@ -236,9 +326,11 @@ const createSessionMiddleware = ({ config, fetcher = fetch } = {}) => {
 
 module.exports = {
   COOKIE,
+  attachGuestSession,
   attachActor,
   createSessionMiddleware,
   forwardSessionCookies,
+  guestEntry,
   parseActor,
   resolveActor,
   sessionCookies,

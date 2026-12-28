@@ -5,13 +5,7 @@ const { validatePersonalAction } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { isAccount, requireAccount } = require('./auth');
-const {
-  COOKIE,
-  attachActor,
-  forwardSessionCookies,
-  resolveActor,
-  sessionCookies,
-} = require('./session');
+const { COOKIE, attachGuestSession, forwardSessionCookies } = require('./session');
 const { economySummary } = require('./operations');
 
 const WEB_DEVICE = { name: 'OBARITO Web', platform: 'web' };
@@ -23,23 +17,6 @@ const limiter = (limit, windowMs) =>
     legacyHeaders: false,
     handler: (_req, res) => res.status(429).json({ code: 'TOO_MANY_ATTEMPTS' }),
   });
-
-const cookieToken = (upstream) => {
-  for (const value of sessionCookies(upstream)) {
-    const [pair] = value.split(';');
-    const index = pair.indexOf('=');
-    return pair.slice(index + 1).trim();
-  }
-};
-
-const locale = (value) => {
-  const candidate = typeof value === 'string' ? value.split(',')[0]?.split(';')[0]?.trim() : '';
-  return candidate &&
-    /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(candidate) &&
-    candidate.length <= 35
-    ? candidate
-    : undefined;
-};
 
 const userPayload = (user, actor) => ({
   id: user.id,
@@ -208,29 +185,6 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
   const guestLimiter = limiter(30, 60 * 60 * 1000);
   const credentialLimiter = limiter(20, 15 * 60 * 1000);
 
-  const createGuest = async (req, res) => {
-    let upstream;
-    try {
-      const language = locale(req.get('accept-language'));
-      upstream = await fetcher(config.platform.guestUrl, {
-        method: 'POST',
-        headers: { accept: JSON_TYPE, 'content-type': JSON_TYPE },
-        body: JSON.stringify({ ...(language ? { locale: language } : {}), device: WEB_DEVICE }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(config.platform.timeoutMs),
-      });
-    } catch {
-      return;
-    }
-    const session = upstream.ok ? cookieToken(upstream) : undefined;
-    if (!session) return;
-    const resolved = await resolveActor({ session, config, fetcher });
-    if (!resolved.actor) return;
-    if (!(await attachActor(req, res, { actor: resolved.actor, session, config }))) return;
-    copyCookie(upstream, res);
-    return resolved.actor;
-  };
-
   router.post('/auth/refresh', async (req, res, next) => {
     if (req.user && req.authStrategy === 'platform' && req.obaritoActor) {
       return res
@@ -242,11 +196,13 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     }
     return guestLimiter(req, res, async () => {
       try {
-        const actor = await createGuest(req, res);
-        if (!actor) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
+        const guest = await attachGuestSession({ req, res, config, fetcher });
+        if (!guest.actor) {
+          return problem(res, guest.status === 502 ? 502 : 503, guest.code);
+        }
         return res
           .status(200)
-          .json({ token: 'platform-session', user: userPayload(req.user, actor) });
+          .json({ token: 'platform-session', user: userPayload(req.user, guest.actor) });
       } catch (error) {
         return next(error);
       }

@@ -136,7 +136,7 @@ describe('OBARITO Platform adapter', () => {
     expect(fetcher.mock.calls[0][0]).toBe(config.platform.guestUrl);
     expect(fetcher.mock.calls[1][0]).toBe(config.platform.meUrl);
     expect(fetcher.mock.calls[1][1].headers.cookie).toBe('obarito_session=guest-token-0123456789');
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(503);
     expect(response.headers['set-cookie']).toBeUndefined();
   });
 

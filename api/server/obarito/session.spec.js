@@ -18,10 +18,13 @@ jest.mock('~/models', () => ({
 }));
 
 const { createSessionMiddleware, parseActor, stripIdentityHeaders } = require('./session');
+const express = require('express');
+const request = require('supertest');
 
 const config = {
   platform: {
     origin: 'https://platform.obarito.test',
+    guestUrl: 'https://platform.obarito.test/v1/auth/guest',
     meUrl: 'https://platform.obarito.test/v1/me',
     timeoutMs: 1000,
   },
@@ -186,6 +189,80 @@ describe('OBARITO Platform session', () => {
       'Set-Cookie',
       'obarito_session=renewed-session-token-0123456789; Path=/; HttpOnly',
     );
+  });
+
+  it('creates and binds a guest session for readiness and the first chat POST', async () => {
+    const fetcher = jest.fn(async (url, options) => {
+      if (url === config.platform.guestUrl) {
+        const number = fetcher.mock.calls.filter(
+          ([called]) => called === config.platform.guestUrl,
+        ).length;
+        return {
+          ok: true,
+          status: 201,
+          headers: {
+            getSetCookie: () => [
+              `obarito_session=guest-${number}; Path=/; HttpOnly; SameSite=Strict; Domain=platform.test`,
+            ],
+          },
+        };
+      }
+      expect(url).toBe(config.platform.meUrl);
+      expect(options.headers.cookie).toMatch(/^obarito_session=guest-/);
+      return { ok: true, status: 200, json: async () => ({ ...actor, kind: 'guest' }) };
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api', createSessionMiddleware({ config, fetcher }));
+    app.get('/api/obarito/v1/status', (req, res) =>
+      res.json({
+        configured: true,
+        streaming: true,
+        ready: req.obaritoActor?.kind === 'guest',
+      }),
+    );
+    app.post('/api/obarito/v1/chat/completions', (req, res) =>
+      res.json({
+        actorId: req.obaritoActor?.identityId,
+        conversationId: req.get('x-conversation-id'),
+        body: req.body,
+        session: req.headers.cookie,
+      }),
+    );
+
+    const readiness = await request(app).get('/api/obarito/v1/status');
+    expect(readiness.status).toBe(200);
+    expect(readiness.body).toEqual({ configured: true, streaming: true, ready: true });
+    expect(readiness.headers['set-cookie'][0]).toContain('obarito_session=guest-1');
+    expect(readiness.headers['set-cookie'][0]).not.toContain('Domain=');
+
+    const payload = {
+      model: 'obarito-primary',
+      messages: [{ role: 'user', content: 'First message' }],
+    };
+    const first = await request(app)
+      .post('/api/obarito/v1/chat/completions')
+      .set('x-conversation-id', 'conversation-1')
+      .set('x-tenant-id', 'forged')
+      .send(payload);
+    expect(first.status).toBe(200);
+    expect(first.headers['set-cookie'][0]).toContain('obarito_session=guest-2');
+    expect(first.body).toEqual({
+      actorId: actor.id,
+      conversationId: 'conversation-1',
+      body: payload,
+      session: 'obarito_session=guest-2',
+    });
+
+    const repeated = await request(app)
+      .post('/api/obarito/v1/chat/completions')
+      .set('Cookie', 'obarito_session=guest-2')
+      .set('x-conversation-id', 'conversation-1')
+      .send(payload);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.session).toBe('obarito_session=guest-2');
+    expect(fetcher.mock.calls.filter(([url]) => url === config.platform.guestUrl)).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url]) => url === config.platform.meUrl)).toHaveLength(3);
   });
 
   it('treats an inactive Platform identity as signed out', async () => {

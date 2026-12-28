@@ -40,7 +40,11 @@ const sendResult = (res, result) =>
   result.ok
     ? res.json(result.value)
     : res.status(result.error.status).json({
-        error: { code: result.error.code, type: 'about:blank' },
+        error: {
+          code: result.error.code,
+          type: 'about:blank',
+          ...(result.error.detail ? { detail: result.error.detail } : {}),
+        },
       });
 
 const validSecret = (provided, expected) => {

@@ -6,6 +6,23 @@ const SCHEMA_VERSION = '1.1.0';
 
 type Fetch = typeof globalThis.fetch;
 
+const ERROR_CODE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+export class VoiceGatewayRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly upstreamCode?: string,
+    readonly upstreamDetail?: string,
+  ) {
+    super(
+      `Voice gateway request failed with ${status}${upstreamCode ? ` (${upstreamCode})` : ''}${
+        upstreamDetail ? `: ${upstreamDetail}` : ''
+      }`,
+    );
+    this.name = 'VoiceGatewayRequestError';
+  }
+}
+
 export interface VoiceGatewayConfig {
   origin: string;
   timeoutMs: number;
@@ -136,8 +153,19 @@ export function createVoiceGateway(
       redirect: 'error',
       signal: AbortSignal.timeout(config.timeoutMs),
     });
-    if (!response.ok) throw new Error(`Voice gateway request failed with ${response.status}`);
-    const value = object(await response.json());
+    let value: Record<string, unknown> | undefined;
+    try {
+      value = object(await response.json());
+    } catch {
+      value = undefined;
+    }
+    if (!response.ok) {
+      const upstreamCode =
+        typeof value?.code === 'string' && ERROR_CODE.test(value.code) ? value.code : undefined;
+      const upstreamDetail =
+        typeof value?.detail === 'string' && value.detail.length <= 512 ? value.detail : undefined;
+      throw new VoiceGatewayRequestError(response.status, upstreamCode, upstreamDetail);
+    }
     if (!value) throw new Error('Voice gateway returned an invalid response');
     return value;
   };
@@ -148,8 +176,8 @@ export function createVoiceGateway(
         ? {
             ...options.continuation,
             actor: {
-              ...options.continuation.actor,
-              scopes: voiceScopes(options.continuation.actor.scopes, options.captureConsent),
+              subjectId: options.continuation.actor.subjectId,
+              tenantId: options.continuation.actor.tenantId,
             },
           }
         : undefined;

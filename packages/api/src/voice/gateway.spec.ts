@@ -1,4 +1,4 @@
-import { createVoiceGateway } from './gateway';
+import { createVoiceGateway, VoiceGatewayRequestError } from './gateway';
 
 const actor = {
   userId: 'user-1',
@@ -96,13 +96,42 @@ describe('voice gateway', () => {
           continuation: {
             ...continuation,
             actor: {
-              ...continuation.actor,
-              scopes: ['inference:answer', 'voice:session'],
+              subjectId: continuation.actor.subjectId,
+              tenantId: continuation.actor.tenantId,
             },
           },
         }),
       }),
     );
+  });
+
+  it('preserves the upstream 422 status and stable code', async () => {
+    const gateway = createVoiceGateway(
+      { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
+      jest.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: 'VOICE_REQUEST_INVALID',
+              detail: "request.continuation.actor contains unsupported field 'scopes'",
+            }),
+            { status: 422, headers: { 'content-type': 'application/json' } },
+          ),
+      ) as unknown as typeof fetch,
+    );
+
+    await expect(
+      gateway.create(
+        actor,
+        { conversationId: 'conversation-1', generationCreatedAt: 1234 },
+        { captureConsent: true, textFallbackConsent: true },
+      ),
+    ).rejects.toMatchObject({
+      name: VoiceGatewayRequestError.name,
+      status: 422,
+      upstreamCode: 'VOICE_REQUEST_INVALID',
+      upstreamDetail: "request.continuation.actor contains unsupported field 'scopes'",
+    });
   });
 
   it.each([
@@ -159,7 +188,11 @@ describe('voice gateway', () => {
       );
       const body = JSON.parse(mock.mock.calls[0][1]?.body as string);
       expect(body.actor.scopes).toEqual(scopes);
-      expect(body.continuation.actor.scopes).toEqual(scopes);
+      expect(body.continuation.actor).toEqual({
+        subjectId: input.actorId,
+        tenantId: input.tenantId,
+      });
+      expect(body.continuation.actor).not.toHaveProperty('scopes');
     },
   );
 

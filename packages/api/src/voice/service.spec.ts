@@ -1,5 +1,6 @@
 import type { IConversationVoiceSession } from '@librechat/data-schemas';
 import type { VoiceActor, VoiceStore } from './service';
+import { VoiceGatewayRequestError } from './gateway';
 import { createVoiceService } from './service';
 
 const actor: VoiceActor = {
@@ -211,5 +212,25 @@ describe('voice session lifecycle', () => {
     expect(JSON.stringify(claimed)).not.toContain(config.apiSecret);
     expect(JSON.stringify(claimed)).not.toContain(config.workerSecret);
     expect(JSON.stringify(claimed)).not.toContain('delete-user');
+  });
+
+  it('propagates a provider validation rejection instead of hiding it as unavailable', async () => {
+    const { mint, service } = setup();
+    mint.mockRejectedValueOnce(
+      new VoiceGatewayRequestError(
+        422,
+        'INVALID_REQUEST',
+        "request.continuation.actor contains unsupported field 'scopes'",
+      ),
+    );
+
+    await expect(service.create(actor, target)).resolves.toEqual({
+      ok: false,
+      error: {
+        code: 'VOICE_PROVIDER_REJECTED',
+        status: 422,
+        detail: "request.continuation.actor contains unsupported field 'scopes'",
+      },
+    });
   });
 });

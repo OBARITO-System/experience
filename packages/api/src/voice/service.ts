@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ConversationVoiceStatus, IConversationVoiceSession } from '@librechat/data-schemas';
 import type { MintVoiceTokenInput, MintedVoiceToken, VoiceTokenConfig } from './token';
+import { VoiceGatewayRequestError } from './gateway';
 import type { VoiceGatewayDispatch, VoiceGatewayReadiness } from './gateway';
 import type { VoiceContinuation } from './continuation';
 
@@ -13,11 +14,12 @@ export type VoiceErrorCode =
   | 'VOICE_SESSION_NOT_FOUND'
   | 'VOICE_SESSION_STALE'
   | 'VOICE_SESSION_ACTIVE'
+  | 'VOICE_PROVIDER_REJECTED'
   | 'VOICE_PROVIDER_UNAVAILABLE';
 
 export type VoiceResult<T> =
   | { ok: true; value: T }
-  | { ok: false; error: { code: VoiceErrorCode; status: number } };
+  | { ok: false; error: { code: VoiceErrorCode; status: number; detail?: string } };
 
 export interface VoiceActor {
   userId: string;
@@ -158,9 +160,9 @@ export interface VoiceService {
 
 const ACTIVE: ConversationVoiceStatus[] = ['created', 'handing_off', 'active'];
 
-const failure = (code: VoiceErrorCode, status: number) => ({
+const failure = (code: VoiceErrorCode, status: number, detail?: string) => ({
   ok: false as const,
-  error: { code, status },
+  error: { code, status, ...(detail ? { detail } : {}) },
 });
 
 const view = (session: IConversationVoiceSession): VoiceSessionView => ({
@@ -284,7 +286,10 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
         continuation,
       });
       return { ok: true, value: minted };
-    } catch {
+    } catch (error) {
+      if (error instanceof VoiceGatewayRequestError && error.status >= 400 && error.status < 500) {
+        return failure('VOICE_PROVIDER_REJECTED', error.status, error.upstreamDetail);
+      }
       return failure('VOICE_PROVIDER_UNAVAILABLE', 503);
     }
   };

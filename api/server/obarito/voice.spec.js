@@ -96,6 +96,53 @@ describe('OBARITO voice routes', () => {
     );
   });
 
+  it('propagates a provider validation detail without reporting 503', async () => {
+    const service = {
+      create: jest.fn().mockResolvedValue({
+        ok: false,
+        error: {
+          code: 'VOICE_PROVIDER_REJECTED',
+          status: 422,
+          detail: "request.continuation.actor contains unsupported field 'scopes'",
+        },
+      }),
+    };
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.user = { id: 'guest-user', tenantId: 'tenant-1' };
+      req.obaritoActor = {
+        identityId: 'guest-actor',
+        tenantId: 'tenant-1',
+        kind: 'guest',
+        scopes: ['inference:answer'],
+      };
+      next();
+    });
+    app.use(
+      createVoiceTokenRouter({
+        config: { voice: { workerSecret: 'w'.repeat(32) } },
+        service,
+      }),
+    );
+
+    const response = await request(app).post('/platform/voice/token').send({
+      conversationId: 'conversation-1',
+      generationCreatedAt: 123,
+      captureConsent: true,
+      textFallbackConsent: true,
+    });
+
+    expect(response.status).toBe(422);
+    expect(response.body).toEqual({
+      error: {
+        code: 'VOICE_PROVIDER_REJECTED',
+        type: 'about:blank',
+        detail: "request.continuation.actor contains unsupported field 'scopes'",
+      },
+    });
+  });
+
   it('exposes explicit dispatch, readiness, and fenced stop without secrets', async () => {
     const service = {
       dispatch: jest.fn().mockResolvedValue({

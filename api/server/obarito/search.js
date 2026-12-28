@@ -288,7 +288,8 @@ const correctService = async ({ command, actor, config, fetcher }) => {
 
 const reviewService = async ({ command, actor, config, fetcher }) => {
   const { payload } = command;
-  const auth = knowledgeHeaders({ config, actor });
+  if (!actor.scopes?.includes('knowledge:review')) throw failure('KNOWLEDGE_REVIEW_FORBIDDEN');
+  const auth = knowledgeHeaders({ config, actor, reviewer: true });
   const approved = await call({
     fetcher,
     url: knowledgeUrl(config, `/revisions/${encodeURIComponent(payload.revisionId)}/reviews`),

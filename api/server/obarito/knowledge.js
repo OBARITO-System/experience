@@ -140,8 +140,15 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   }
   read('/contributors/me/contributions', '/contributors/me/contributions');
 
-  const mutation = (route, target, { versioned = false, contributor = false } = {}) => {
+  const mutation = (
+    route,
+    target,
+    { versioned = false, contributor = false, reviewer = false } = {},
+  ) => {
     router.post(route, requireJwtAuth, requireAccount, requireSameOrigin, async (req, res) => {
+      if (reviewer && !req.obaritoActor?.scopes?.includes('knowledge:review')) {
+        return res.status(403).json({ code: 'KNOWLEDGE_REVIEW_FORBIDDEN' });
+      }
       if (
         req.params.id &&
         !(route.startsWith('/contributions/') ? uuid7(req.params.id) : id(req.params.id))
@@ -166,6 +173,7 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
           actor: req.obaritoActor,
           user: req.user,
           contributor,
+          reviewer,
         });
       } catch {
         return res.status(401).json({ code: 'KNOWLEDGE_IDENTITY_REQUIRED' });
@@ -205,8 +213,14 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   mutation('/contributions/prepare', '/contributions/prepare', { contributor: true });
   mutation('/contributions/:id/consent', '/contributions/:id/consent', { contributor: true });
   mutation('/intake/text', '/intake/text', { contributor: true });
-  mutation('/revisions/:id/reviews', '/revisions/:id/reviews', { versioned: true });
-  mutation('/publications/:id/withdraw', '/publications/:id/withdraw', { versioned: true });
+  mutation('/revisions/:id/reviews', '/revisions/:id/reviews', {
+    versioned: true,
+    reviewer: true,
+  });
+  mutation('/publications/:id/withdraw', '/publications/:id/withdraw', {
+    versioned: true,
+    reviewer: true,
+  });
 
   return router;
 };

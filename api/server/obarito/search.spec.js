@@ -11,6 +11,7 @@ const actor = {
   identityId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
   tenantId: '019b2a3c-4d5e-7f60-8a1b-000000000001',
   kind: 'password',
+  scopes: ['knowledge:contribute', 'knowledge:review'],
 };
 const config = {
   knowledge: {
@@ -187,10 +188,34 @@ describe('OBARITO Search Intelligence commands', () => {
     expect(result.publication.publication.id).toBe('publication-1');
     expect(fetcher.mock.calls[0][1].headers).toMatchObject({
       authorization: `Bearer ${config.knowledge.contributorToken}`,
-      'x-obarito-consumer-type': 'experience',
+      'x-obarito-consumer-type': 'platform',
       'x-identity-id': actor.identityId,
       'x-tenant-id': actor.tenantId,
     });
+  });
+
+  it('rejects review without an explicit reviewer scope', async () => {
+    const fetcher = jest.fn();
+    const command = parseCommand(
+      `/obarito service review ${JSON.stringify({
+        revisionId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+        ifMatch: '"1"',
+        decision: 'approve',
+        note: 'Verified',
+        audience: 'public',
+        query: 'find it',
+      })}`,
+    );
+
+    await expect(
+      reviewService({
+        command,
+        actor: { ...actor, scopes: ['knowledge:contribute'] },
+        config,
+        fetcher,
+      }),
+    ).rejects.toMatchObject({ code: 'KNOWLEDGE_REVIEW_FORBIDDEN' });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('rejects missing or conflicting authenticated Knowledge identity', () => {

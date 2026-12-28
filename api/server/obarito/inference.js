@@ -802,7 +802,11 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');
         }
       } catch (error) {
-        return safeError(res, 503, error.code ?? 'SERVICE_REVIEW_FAILED');
+        return safeError(
+          res,
+          error.code === 'KNOWLEDGE_REVIEW_FORBIDDEN' ? 403 : 503,
+          error.code ?? 'SERVICE_REVIEW_FAILED',
+        );
       }
     } else if (command?.kind === 'discover') {
       if (!isAccount(req) && command.payload.scope !== 'public') {

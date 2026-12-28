@@ -14,6 +14,7 @@ jest.mock('~/server/middleware', () => ({
           kind: req.get('x-test-guest') ? 'guest' : 'password',
           identityId,
           tenantId,
+          scopes: req.get('x-test-reviewer') ? ['knowledge:review'] : ['knowledge:contribute'],
         };
     next();
   },
@@ -120,6 +121,7 @@ describe('OBARITO Knowledge adapter', () => {
     app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
     const response = await request(app)
       .post('/api/obarito/knowledge/revisions/revision-1/reviews')
+      .set('x-test-reviewer', 'true')
       .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
       .set('If-Match', '"1"')
       .send({ decision: 'approve', note: 'Verified', audience: 'private' });
@@ -133,12 +135,68 @@ describe('OBARITO Knowledge adapter', () => {
           authorization: `Bearer ${config.knowledge.contributorToken}`,
           'idempotency-key': '12345678-1234-1234-1234-123456789012',
           'if-match': '"1"',
-          'x-obarito-consumer-type': 'experience',
+          'x-obarito-consumer-type': 'platform',
           'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
           'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
         }),
       }),
     );
+  });
+
+  it('denies review and withdrawal without the explicit reviewer scope', async () => {
+    const fetcher = jest.fn();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    for (const path of [
+      '/api/obarito/knowledge/revisions/revision-1/reviews',
+      '/api/obarito/knowledge/publications/publication-1/withdraw',
+    ]) {
+      const response = await request(app)
+        .post(path)
+        .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+        .set('If-Match', '"1"')
+        .send({ decision: 'approve' });
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({ code: 'KNOWLEDGE_REVIEW_FORBIDDEN' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('uses the reviewer consumer only for review and withdrawal', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({}),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    for (const path of [
+      '/api/obarito/knowledge/revisions/revision-1/reviews',
+      '/api/obarito/knowledge/publications/publication-1/withdraw',
+    ]) {
+      await request(app)
+        .post(path)
+        .set('x-test-reviewer', 'true')
+        .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+        .set('If-Match', '"1"')
+        .send({})
+        .expect(200);
+    }
+    await request(app)
+      .post('/api/obarito/knowledge/contributions/prepare')
+      .set('x-test-reviewer', 'true')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .send({})
+      .expect(200);
+
+    expect(fetcher.mock.calls[0][1].headers['x-obarito-consumer-type']).toBe('platform');
+    expect(fetcher.mock.calls[1][1].headers['x-obarito-consumer-type']).toBe('platform');
+    expect(fetcher.mock.calls[2][1].headers['x-obarito-consumer-type']).toBe('experience');
   });
 
   it('rejects missing or conflicting actor identity before Knowledge', async () => {

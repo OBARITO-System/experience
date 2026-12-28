@@ -68,6 +68,16 @@ const actorPayload = (actor: VoiceActor) => ({
   scopes: actor.scopes,
 });
 
+const voiceScopes = (scopes: readonly string[], captureConsent: boolean) => {
+  if (!captureConsent || !scopes.includes('inference:answer')) return scopes;
+  return [...new Set([...scopes, 'voice:session'])];
+};
+
+const voiceActorPayload = (actor: VoiceActor, captureConsent: boolean) => ({
+  ...actorPayload(actor),
+  scopes: voiceScopes(actor.scopes, captureConsent),
+});
+
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value != null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -134,16 +144,25 @@ export function createVoiceGateway(
 
   return {
     async create(actor, target, options) {
+      const continuation = options.continuation
+        ? {
+            ...options.continuation,
+            actor: {
+              ...options.continuation.actor,
+              scopes: voiceScopes(options.continuation.actor.scopes, options.captureConsent),
+            },
+          }
+        : undefined;
       const body = await call('/v1/voice/sessions', {
         schemaVersion: SCHEMA_VERSION,
-        actor: actorPayload(actor),
+        actor: voiceActorPayload(actor, options.captureConsent),
         conversationId: target.conversationId,
         generationId: String(target.generationCreatedAt),
         locale: options.locale ?? 'en',
         captureConsent: options.captureConsent,
         ttlSeconds: config.ttlSeconds,
         textFallbackConsent: options.textFallbackConsent,
-        ...(options.continuation ? { continuation: options.continuation } : {}),
+        ...(continuation ? { continuation } : {}),
       });
       const sessionId = text(body.sessionId);
       const room = text(body.room);

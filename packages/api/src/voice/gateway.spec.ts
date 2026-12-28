@@ -82,18 +82,86 @@ describe('voice gateway', () => {
         method: 'POST',
         body: JSON.stringify({
           schemaVersion: '1.1.0',
-          actor: { subjectId: 'actor-1', tenantId: 'tenant-1', scopes: ['inference:answer'] },
+          actor: {
+            subjectId: 'actor-1',
+            tenantId: 'tenant-1',
+            scopes: ['inference:answer', 'voice:session'],
+          },
           conversationId: 'conversation-1',
           generationId: '1234',
           locale: 'en',
           captureConsent: true,
           ttlSeconds: 300,
           textFallbackConsent: false,
-          continuation,
+          continuation: {
+            ...continuation,
+            actor: {
+              ...continuation.actor,
+              scopes: ['inference:answer', 'voice:session'],
+            },
+          },
         }),
       }),
     );
   });
+
+  it.each([
+    ['guest without consent', actor, false, ['inference:answer']],
+    ['guest with consent', actor, true, ['inference:answer', 'voice:session']],
+    [
+      'authenticated with consent',
+      { ...actor, scopes: ['inference:answer', 'knowledge:contribute'] },
+      true,
+      ['inference:answer', 'knowledge:contribute', 'voice:session'],
+    ],
+    [
+      'unentitled actor',
+      { ...actor, scopes: ['knowledge:contribute'] },
+      true,
+      ['knowledge:contribute'],
+    ],
+  ])(
+    'scopes %s from entitlement and consent only',
+    async (_label, input, captureConsent, scopes) => {
+      const mock = jest.fn(async (_url: URL | RequestInfo, _init?: RequestInit) =>
+        response({
+          sessionId: 'session-1',
+          room: 'voice-room-1',
+          serverUrl: 'wss://voice.example.test',
+          token: participantToken,
+        }),
+      );
+      const fetcher = mock as unknown as typeof fetch;
+      const gateway = createVoiceGateway(
+        { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
+        fetcher,
+      );
+
+      await gateway.create(
+        input,
+        { conversationId: 'conversation-1', generationCreatedAt: 1234 },
+        {
+          captureConsent,
+          textFallbackConsent: true,
+          continuation: {
+            schemaVersion: 1,
+            conversationId: 'conversation-1',
+            turnId: 'turn-1',
+            turnSequence: 1,
+            actor: {
+              subjectId: input.actorId,
+              tenantId: input.tenantId,
+              scopes: input.scopes,
+            },
+            completedTurns: [],
+          },
+        },
+      );
+      const body = JSON.parse(mock.mock.calls[0][1]?.body as string);
+      expect(body.actor.scopes).toEqual(scopes);
+      expect(body.continuation.actor.scopes).toEqual(scopes);
+    },
+  );
 
   it('dispatches explicitly and whitelists readiness fields', async () => {
     const fetcher = jest

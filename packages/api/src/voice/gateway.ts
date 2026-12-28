@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import type { VoiceContinuation } from './continuation';
 import type { VoiceActor } from './service';
 
@@ -113,7 +114,10 @@ const number = (value: unknown): number | undefined =>
 
 const protocolUrl = (origin: string, path: string): string => new URL(path, origin).href;
 
-const participantToken = (token: string, room: string, identity: string): void => {
+const participantIdentity = (tenantId: string, actorId: string) =>
+  `voice-${createHash('sha256').update(`${tenantId}:${actorId}`).digest('hex').slice(0, 32)}`;
+
+const participantToken = (token: string, room: string, tenantId: string, actorId: string): void => {
   let claims: Record<string, unknown>;
   try {
     claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
@@ -122,7 +126,7 @@ const participantToken = (token: string, room: string, identity: string): void =
   }
   const grants = object(claims.video);
   if (
-    claims.sub !== identity ||
+    claims.sub !== participantIdentity(tenantId, actorId) ||
     grants?.room !== room ||
     grants?.roomJoin !== true ||
     grants?.canPublish !== true ||
@@ -200,7 +204,7 @@ export function createVoiceGateway(
       if (!sessionId || !room || !serverUrl || !participant) {
         throw new Error('Voice gateway returned an incomplete session');
       }
-      participantToken(participant, room, actor.actorId);
+      participantToken(participant, room, actor.tenantId, actor.actorId);
       return {
         sessionId,
         room,

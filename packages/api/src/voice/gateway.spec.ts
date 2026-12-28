@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createVoiceGateway, VoiceGatewayRequestError } from './gateway';
 
 const actor = {
@@ -6,6 +7,10 @@ const actor = {
   tenantId: 'tenant-1',
   scopes: ['inference:answer'],
 };
+const participantIdentity = `voice-${createHash('sha256')
+  .update(`${actor.tenantId}:${actor.actorId}`)
+  .digest('hex')
+  .slice(0, 32)}`;
 
 const response = (body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -17,7 +22,7 @@ const participantToken = [
   Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url'),
   Buffer.from(
     JSON.stringify({
-      sub: actor.actorId,
+      sub: participantIdentity,
       video: {
         room: 'voice-room-1',
         roomJoin: true,
@@ -257,7 +262,7 @@ describe('voice gateway', () => {
       participantToken.split('.')[1],
       Buffer.from(
         JSON.stringify({
-          sub: actor.actorId,
+          sub: participantIdentity,
           video: {
             room: 'other-room',
             roomJoin: true,
@@ -265,6 +270,46 @@ describe('voice gateway', () => {
             canSubscribe: true,
             canPublishData: false,
             canPublishSources: ['microphone'],
+          },
+        }),
+      ).toString('base64url'),
+    );
+    const gateway = createVoiceGateway(
+      { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
+      jest.fn(async () =>
+        response({
+          sessionId: 'session-1',
+          room: 'voice-room-1',
+          serverUrl: 'wss://voice.example.test',
+          token,
+        }),
+      ) as unknown as typeof fetch,
+    );
+
+    await expect(
+      gateway.create(
+        actor,
+        { conversationId: 'conversation-1', generationCreatedAt: 1234 },
+        { captureConsent: true, textFallbackConsent: true },
+      ),
+    ).rejects.toThrow('invalid participant grant');
+  });
+
+  it('rejects a participant token with the wrong opaque identity', async () => {
+    const token = participantToken.replace(
+      participantToken.split('.')[1],
+      Buffer.from(
+        JSON.stringify({
+          sub: 'voice-arbitrary',
+          video: {
+            room: 'voice-room-1',
+            roomJoin: true,
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: false,
+            canPublishSources: ['microphone'],
+            roomAdmin: false,
+            roomRecord: false,
           },
         }),
       ).toString('base64url'),

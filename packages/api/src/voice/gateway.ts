@@ -175,6 +175,7 @@ export function createVoiceGateway(
       const continuation = options.continuation
         ? {
             ...options.continuation,
+            schemaVersion: '1.0.0' as const,
             actor: {
               subjectId: options.continuation.actor.subjectId,
               tenantId: options.continuation.actor.tenantId,

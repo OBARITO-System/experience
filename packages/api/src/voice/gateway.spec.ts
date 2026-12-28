@@ -95,6 +95,7 @@ describe('voice gateway', () => {
           textFallbackConsent: false,
           continuation: {
             ...continuation,
+            schemaVersion: '1.0.0',
             actor: {
               subjectId: continuation.actor.subjectId,
               tenantId: continuation.actor.tenantId,
@@ -188,6 +189,7 @@ describe('voice gateway', () => {
       );
       const body = JSON.parse(mock.mock.calls[0][1]?.body as string);
       expect(body.actor.scopes).toEqual(scopes);
+      expect(body.continuation.schemaVersion).toBe('1.0.0');
       expect(body.continuation.actor).toEqual({
         subjectId: input.actorId,
         tenantId: input.tenantId,

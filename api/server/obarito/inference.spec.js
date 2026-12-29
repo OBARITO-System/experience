@@ -10,6 +10,7 @@ const {
   createInferenceRouter,
   readEvents,
   readRequest,
+  recordUtilization,
   recoverRun,
   validResult,
 } = require('./inference');
@@ -699,6 +700,54 @@ describe('OBARITO inference adapter', () => {
       )?.actions,
     ).toEqual([action]);
     expect(validResult(base, 'run-2', config)).toBeUndefined();
+  });
+
+  it('replays bounded knowledge-use records with the same idempotency key', async () => {
+    const publicationId = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b40';
+    const revisionId = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b41';
+    const sourceId = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b42';
+    const result = {
+      id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b43',
+      content: 'Answer grounded in public knowledge.',
+      citations: [{ sourceId, revisionId }],
+    };
+    const searchItems = [
+      {
+        publicationId,
+        citation: { sourceId, revisionId, sourceIds: [sourceId] },
+      },
+      {
+        publicationId,
+        citation: { sourceId, revisionId, sourceIds: [sourceId] },
+      },
+    ];
+    const fetcher = jest.fn().mockResolvedValue({ ok: true, status: 201 });
+
+    await recordUtilization({ config, fetcher, session: 'session', result, searchItems });
+    await recordUtilization({ config, fetcher, session: 'session', result, searchItems });
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const [url, first] = fetcher.mock.calls[0];
+    const [, second] = fetcher.mock.calls[1];
+    expect(url).toBe('https://platform.obarito.test/v1/contributor/knowledge-use');
+    expect(first.headers).toMatchObject({
+      origin: config.origin,
+      accept: 'application/json',
+      'content-type': 'application/json',
+      cookie: 'obarito_session=session',
+    });
+    expect(first.headers['idempotency-key']).toBe(second.headers['idempotency-key']);
+    expect(first.body).toBe(second.body);
+    expect(JSON.parse(first.body)).toEqual({
+      publicationId,
+      revisionId,
+      sourceIds: [sourceId],
+      evidenceId: expect.stringMatching(/^evidence-[a-f0-9]{64}$/),
+      effectKey: expect.stringMatching(/^answer-[a-f0-9]{64}$/),
+      operation: 'answer',
+      queryId: result.id,
+      occurredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/),
+    });
   });
 
   it('advances through text deltas and exposes the completed proposal once', async () => {

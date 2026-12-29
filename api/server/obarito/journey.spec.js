@@ -10,6 +10,9 @@ const PLATFORM = 'https://platform.obarito.test';
 const KNOWLEDGE = 'https://knowledge.obarito.test';
 const GATEWAY = 'https://intelligence.obarito.test';
 const TOKEN = 'k'.repeat(40);
+const PUBLICATION_ID = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b30';
+const REVISION_ID = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b31';
+const SOURCE_ID = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b32';
 
 const config = {
   origin: 'https://experience.obarito.test',
@@ -131,27 +134,36 @@ const network = () => {
           title: document.title,
           localized: { claimValue: document.snippet },
           score: 0.91,
-          publicationId: 'publication-1',
+          publicationId: PUBLICATION_ID,
           citation: {
-            sourceId: 'source-1',
-            revisionId: 'revision-1',
+            sourceId: SOURCE_ID,
+            revisionId: REVISION_ID,
+            sourceIds: [SOURCE_ID],
             label: document.title,
             attribution: 'Contributed by Amina',
           },
         }));
       return json({ items, nextCursor: null });
     }
-    if (url === `${PLATFORM}/v1/internal/utilization`) {
-      const document = state.documents.find((item) => item.id === body.resourceId);
+    if (url === `${PLATFORM}/v1/contributor/knowledge-use`) {
+      const document = state.documents.find((item) => item.audience === 'public');
       const reader = Object.values(actors).find(
         (actor) => cookie === `obarito_session=${actor.kind}`,
       );
+      const key = init.headers['idempotency-key'];
+      const duplicate = state.utilization.some((item) => item.idempotencyKey === key);
       state.utilization.push({
         ...body,
-        eligible: body.signalType === 'useful_outcome' && document.ownerId !== reader.identityId,
+        idempotencyKey: key,
+        origin: init.headers.origin,
+        accept: init.headers.accept,
+        contentType: init.headers['content-type'],
+        cookie,
+        eligible: document.ownerId !== reader.identityId,
+        duplicate,
         ownerId: document.ownerId,
       });
-      return json({ eligible: true }, 202);
+      return json({ eligible: true, duplicate }, duplicate ? 200 : 201);
     }
     if (url === `${PLATFORM}/v1/workspace/memory`) return json({ items: [] });
     if (url === `${PLATFORM}/v1/personal/actions`) {
@@ -518,8 +530,8 @@ describe('OBARITO Living Knowledge Network journey', () => {
     expect(state.searches.at(-1).body).toMatchObject({ scope: 'public', languages: [] });
     expect(state.runs.at(-1).input.evidence).toEqual([
       expect.objectContaining({
-        sourceId: 'source-1',
-        revisionId: 'revision-1',
+        sourceId: SOURCE_ID,
+        revisionId: REVISION_ID,
         text: expect.stringContaining('মিরপুর কমিউনিটি ক্লিনিক'),
       }),
     ]);
@@ -528,10 +540,10 @@ describe('OBARITO Living Knowledge Network journey', () => {
     expect(result.content).toContain('মিরপুর কমিউনিটি ক্লিনিক');
     expect(result.citations).toEqual([
       expect.objectContaining({
-        sourceId: 'source-1',
-        revisionId: 'revision-1',
+        sourceId: SOURCE_ID,
+        revisionId: REVISION_ID,
         label: 'The Mirpur community clinic',
-        publicationId: 'publication-1',
+        publicationId: PUBLICATION_ID,
         attribution: 'Contributed by Amina',
       }),
     ]);
@@ -539,12 +551,24 @@ describe('OBARITO Living Knowledge Network journey', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(state.utilization).toEqual([
       expect.objectContaining({
-        resourceId: 'document-1',
-        revisionId: 'revision-1',
-        signalType: 'useful_outcome',
-        evidenceKind: 'completed_task',
+        publicationId: PUBLICATION_ID,
+        revisionId: REVISION_ID,
+        sourceIds: [SOURCE_ID],
+        evidenceId: expect.stringMatching(/^evidence-[a-f0-9]{64}$/),
+        effectKey: expect.stringMatching(/^answer-[a-f0-9]{64}$/),
+        operation: 'answer',
+        queryId: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        ),
+        occurredAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/),
+        idempotencyKey: expect.stringMatching(/^knowledge-use-[a-f0-9]{64}$/),
+        origin: config.origin,
+        accept: 'application/json',
+        contentType: 'application/json',
+        cookie: 'obarito_session=guest',
         ownerId: actors.amina.identityId,
         eligible: true,
+        duplicate: false,
       }),
     ]);
   });

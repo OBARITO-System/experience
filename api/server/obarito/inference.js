@@ -30,6 +30,7 @@ const {
 const JSON_TYPE = 'application/json';
 const SSE_TYPE = 'text/event-stream; charset=utf-8';
 const RESULT_VERSION = 1;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EVENT_KINDS = new Set(['started', 'text_delta', 'completed', 'failed', 'cancelled']);
 const PRIVATE_OPERATIONS = new Set([
   'economy.summary',
@@ -316,6 +317,12 @@ const revisionIdOf = (item) => {
   if (typeof item?.revisionId === 'string') return item.revisionId;
   return typeof item?.citation?.revisionId === 'string' ? item.citation.revisionId : undefined;
 };
+const publicationIdOf = (item) =>
+  typeof item?.publicationId === 'string' ? item.publicationId : item?.citation?.publicationId;
+const sourceIdsOf = (item) => {
+  const values = item?.sourceIds ?? item?.citation?.sourceIds;
+  return Array.isArray(values) ? values : [];
+};
 const claimTextOf = (item) => {
   if (typeof item?.snippet === 'string' && item.snippet.length > 0) return item.snippet;
   return typeof item?.localized?.claimValue === 'string' ? item.localized.claimValue : '';
@@ -385,7 +392,7 @@ const citationOf = (hit, sourceId, revisionId) => {
     ...hit?.citation,
     sourceId,
     revisionId,
-    ...(hit?.publicationId ? { publicationId: hit.publicationId } : {}),
+    ...(publicationIdOf(hit) ? { publicationId: publicationIdOf(hit) } : {}),
     ...(hit?.observedAt ? { observedAt: hit.observedAt } : {}),
     ...(hit?.verificationStatus ? { verificationStatus: hit.verificationStatus } : {}),
     ...(hit?.qualityStatus ? { qualityStatus: hit.qualityStatus } : {}),
@@ -401,32 +408,68 @@ const citationOf = (hit, sourceId, revisionId) => {
 const recordUtilization = async ({ config, fetcher, session, result, searchItems = [] }) => {
   if (!session || !result.citations.length) return;
   const day = new Date().toISOString().slice(0, 10);
-  const digest = crypto.createHash('sha256').update(result.content).digest('hex');
-  const cited = searchItems.filter((item) =>
-    result.citations.some((citation) => citation.revisionId === revisionIdOf(item)),
-  );
+  const occurredAt = `${day}T00:00:00.000Z`;
+  const token = (label, value) =>
+    `${label}-${crypto.createHash('sha256').update(value).digest('hex').slice(0, 64)}`;
+  const cited = [
+    ...new Map(
+      searchItems
+        .filter((item) => {
+          const revisionId = revisionIdOf(item);
+          const publicationId = publicationIdOf(item);
+          const sourceIds = sourceIdsOf(item);
+          return (
+            result.citations.some((citation) => citation.revisionId === revisionId) &&
+            UUID_PATTERN.test(publicationId ?? '') &&
+            UUID_PATTERN.test(revisionId ?? '') &&
+            sourceIds.length > 0 &&
+            sourceIds.every((id) => UUID_PATTERN.test(id))
+          );
+        })
+        .map((item) => [
+          `${publicationIdOf(item)}\0${revisionIdOf(item)}\0${sourceIdsOf(item).join('\0')}`,
+          item,
+        ]),
+    ).values(),
+  ];
   await Promise.all(
-    cited.map((item) =>
-      fetcher(new URL('/v1/internal/utilization', config.platform.origin).href, {
+    cited.map((item) => {
+      const publicationId = publicationIdOf(item);
+      const revisionId = revisionIdOf(item);
+      const sourceIds = [...new Set(sourceIdsOf(item))];
+      const evidenceId = token(
+        'evidence',
+        `${result.id}\0${publicationId}\0${revisionId}\0${result.content}`,
+      );
+      const effectKey = token('answer', `${day}\0${result.id}\0${publicationId}\0${revisionId}`);
+      const body = {
+        publicationId,
+        revisionId,
+        sourceIds,
+        evidenceId,
+        effectKey,
+        operation: 'answer',
+        ...(UUID_PATTERN.test(result.id) ? { queryId: result.id } : {}),
+        occurredAt,
+      };
+      const idempotencyKey = token(
+        'knowledge-use',
+        `${publicationId}\0${revisionId}\0${sourceIds.join('\0')}\0${evidenceId}\0${effectKey}`,
+      );
+      return fetcher(new URL('/v1/contributor/knowledge-use', config.platform.origin).href, {
         method: 'POST',
         headers: {
           accept: JSON_TYPE,
           'content-type': JSON_TYPE,
           cookie: `${COOKIE}=${session}`,
+          origin: config.origin,
+          'idempotency-key': idempotencyKey,
         },
-        body: JSON.stringify({
-          resourceType: 'search_document',
-          resourceId: item.id,
-          revisionId: revisionIdOf(item),
-          signalType: 'useful_outcome',
-          evidenceKind: 'completed_task',
-          evidenceDigest: digest,
-          outcomeKey: `answer:${item.id}:${day}`,
-        }),
+        body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(config.platform.timeoutMs),
-      }).catch(() => undefined),
-    ),
+      }).catch(() => undefined);
+    }),
   );
 };
 
@@ -1185,6 +1228,7 @@ module.exports = {
   authorizeInference,
   readEvents,
   readRequest,
+  recordUtilization,
   recoverRun,
   validResult,
 };

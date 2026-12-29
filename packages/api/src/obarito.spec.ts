@@ -188,6 +188,32 @@ describe('OBARITO conversational action policy', () => {
     ]);
   });
 
+  it('derives Bengali provider contribution language from dominant content when defaulted to en', () => {
+    const content = 'মিরপুর ক্লিনিক প্রতি শনিবার বিনামূল্যে আর্সেনিক পরীক্ষা করে।';
+    const actions = validateObaritoActions(
+      [
+        {
+          schemaVersion: '1.0.0',
+          type: 'contribution.propose',
+          actionId: 'contribution-action-bn',
+          resourceRoot: '/api/platform/contributor',
+          title: 'মিরপুর ক্লিনিক',
+          text: content,
+          language: 'en',
+          consentRequested: false,
+          evidenceIds: ['fixture-source:fixture-revision'],
+          citations: [],
+        },
+      ],
+      policy,
+    );
+
+    expect(actions?.[0]).toMatchObject({
+      capability: 'knowledge.contribution.prepare',
+      metadata: { language: 'bn', value: content },
+    });
+  });
+
   it.each([
     ['memory.propose', '/api/platform/memory', 'correct', 'morning appointments', 'memory.correct'],
     ['memory.propose', '/api/platform/memory', 'forget', 'morning appointments', 'memory.revoke'],

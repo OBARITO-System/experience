@@ -243,7 +243,7 @@ const semanticAction = (value: Record<string, unknown>): ObaritoAction | undefin
       kind: 'service',
       label: value.title,
       aliases: [],
-      language: value.language ?? 'en',
+      language: contributionLanguage(value.language, value.text),
       predicate: 'Conversational contribution',
       value: value.text,
       rights: {
@@ -351,6 +351,15 @@ const dateTime = (value: unknown): value is string =>
   typeof value === 'string' && DATE_TIME.test(value) && !Number.isNaN(Date.parse(value));
 const optionalOr = (value: unknown, check: (item: unknown) => boolean) =>
   value === undefined || check(value);
+
+const contributionLanguage = (language: unknown, content: unknown): string => {
+  const preferred = typeof language === 'string' ? language : 'en';
+  if (typeof content !== 'string') return preferred;
+  if (preferred.toLowerCase().split(/[-_;]/)[0] !== 'en') return preferred;
+  const bengali = (content.match(/[\u0980-\u09ff]/gu) ?? []).length;
+  const other = (content.match(/\p{L}/gu) ?? []).length - bengali;
+  return bengali > other ? 'bn' : preferred;
+};
 
 function validArguments(operation: string, args: Record<string, unknown>): boolean {
   switch (operation) {

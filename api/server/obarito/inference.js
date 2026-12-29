@@ -701,7 +701,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
                 kind: 'service',
                 label: operation.label,
                 aliases: [],
-                language: languageOf(req.get('accept-language')),
+                language: languageOf(req.get('accept-language'), operation.content),
                 predicate: 'Conversational contribution',
                 value: operation.content,
                 attribution: `Contributed to OBARITO by ${actor.displayName}`,

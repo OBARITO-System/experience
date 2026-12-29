@@ -283,9 +283,13 @@ const intent = (value) => {
   if (match) return { kind: 'knowledge.discover', query: text(match[1]) };
 };
 
-const languageOf = (value) => {
+const languageOf = (value, content) => {
   const tag = typeof value === 'string' ? value.split(',')[0]?.split(/[-;]/)[0]?.trim() : '';
-  return /^[A-Za-z]{2,3}$/.test(tag ?? '') ? tag.toLowerCase() : 'en';
+  const language = /^[A-Za-z]{2,3}$/.test(tag ?? '') ? tag.toLowerCase() : 'en';
+  if (language !== 'en' || typeof content !== 'string') return language;
+  const bengali = (content.match(/[\u0980-\u09ff]/gu) ?? []).length;
+  const other = (content.match(/\p{L}/gu) ?? []).length - bengali;
+  return bengali > other ? 'bn' : language;
 };
 
 const result = (kind, content, status = 'completed', citations) => ({

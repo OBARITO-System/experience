@@ -243,12 +243,12 @@ const app = (fetcher) => {
   return server;
 };
 
-const ask = (server, actor, content) =>
+const ask = (server, actor, content, language = 'en-US') =>
   request(server)
     .post('/v1/chat/completions')
     .set('x-test-actor', actor)
     .set('cookie', `obarito_session=${actors[actor].kind}`)
-    .set('accept-language', 'en-US')
+    .set('accept-language', language)
     .send({ model: config.gateway.modelId, messages: [{ role: 'user', content }] });
 
 const askMessages = (server, actor, messages) =>
@@ -442,6 +442,7 @@ describe('OBARITO Living Knowledge Network journey', () => {
           pendingApproval: true,
           metadata: {
             label: 'The Mirpur community clinic',
+            language: 'en',
             attribution: 'Contributed to OBARITO by Amina',
             rights: {
               retrieve: true,
@@ -495,6 +496,7 @@ describe('OBARITO Living Knowledge Network journey', () => {
     ]);
     expect(state.knowledgeCalls[0].body).toEqual(
       expect.objectContaining({
+        language: 'en',
         attribution: 'Contributed to OBARITO by Amina',
         rights: {
           retrieve: true,
@@ -541,6 +543,34 @@ describe('OBARITO Living Knowledge Network journey', () => {
         eligible: true,
       }),
     ]);
+  });
+
+  it('uses dominant Bengali content when the browser transport defaults to English', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+    const content =
+      'মিরপুর কমিউনিটি ক্লিনিক প্রতি শনিবার বিনামূল্যে কূপের পানিতে আর্সেনিক পরীক্ষা করে।';
+    const published = await ask(server, 'amina', `Publish: ${content}`, 'en-US');
+
+    expect(resultOf(published)).toMatchObject({
+      status: 'pending',
+      actions: [
+        {
+          capability: 'knowledge.contribution.prepare',
+          metadata: { language: 'bn', value: content },
+        },
+      ],
+    });
+
+    const prepared = await askMessages(server, 'amina', [
+      { role: 'user', content: `Publish: ${content}` },
+      { role: 'assistant', content: published.body.choices[0].message.content },
+      { role: 'user', content: 'Yes, do it' },
+    ]);
+    expect(prepared.status).toBe(200);
+    expect(state.knowledgeCalls[0].body).toEqual(
+      expect.objectContaining({ language: 'bn', value: content }),
+    );
   });
 
   it('asks guests to sign in before publishing and never reaches Knowledge', async () => {

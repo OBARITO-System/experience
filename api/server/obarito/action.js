@@ -193,6 +193,7 @@ const executeKnowledge = async ({ action, actor, config, fetcher, idempotencyKey
 
 const platformRead = async ({ actor, config, fetcher, operation, args, session }) => {
   const request = requestOf({ capability: operation, metadata: args }, actor.identityId);
+  request.operationId = crypto.randomUUID();
   const response = await fetcher(new URL('/v1/personal/actions', config.platform.origin).href, {
     method: 'POST',
     headers: {

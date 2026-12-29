@@ -225,6 +225,81 @@ describe('OBARITO conversational actions', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('uses fresh read operation IDs while preserving deterministic mutation IDs', async () => {
+    const oldTask = {
+      id: '123e4567-e89b-12d3-a456-426614174010',
+      title: 'Old task',
+      version: 1,
+    };
+    const currentTask = {
+      id: '123e4567-e89b-12d3-a456-426614174011',
+      title: 'Current task',
+      version: 2,
+    };
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ result: [oldTask] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ result: [oldTask, currentTask] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'succeeded', result: currentTask }),
+      });
+    const action = {
+      capability: 'task.update',
+      version: '1',
+      pendingApproval: true,
+      metadata: { target: 'Current task', state: 'completed' },
+    };
+    const deps = {
+      action,
+      actor: {
+        identityId: '123e4567-e89b-12d3-a456-426614174001',
+        scopes: ['inference:answer'],
+      },
+      config: {
+        origin: 'https://experience.test',
+        platform: { origin: 'https://platform.test', timeoutMs: 1000 },
+      },
+      fetcher,
+      session: 'session-1',
+    };
+
+    await expect(execute(deps)).rejects.toMatchObject({ code: 'TASK_TARGET_AMBIGUOUS' });
+    await execute(deps);
+
+    const readIds = fetcher.mock.calls
+      .slice(0, 2)
+      .map(([, init]) => JSON.parse(init.body).operationId);
+    const mutation = JSON.parse(fetcher.mock.calls[2][1].body);
+    expect(readIds[0]).not.toBe(readIds[1]);
+    expect(readIds).toEqual([
+      expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      ),
+      expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      ),
+    ]);
+    const resolved = {
+      ...action,
+      metadata: {
+        state: 'completed',
+        taskId: currentTask.id,
+        expectedVersion: currentTask.version,
+      },
+    };
+    expect(mutation.operationId).toBe(requestOf(resolved, deps.actor.identityId).operationId);
+  });
+
   it('revokes every memory only after a single confirmed batch action', async () => {
     const items = [
       { id: '123e4567-e89b-12d3-a456-426614174010', content: 'One.', version: 1 },

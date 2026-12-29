@@ -10,6 +10,10 @@ const CONVERSATION_ID =
 
 const SAVE_MEMORY =
   /^(?:please\s+)?(?:remember|note|keep in mind)(?:\s+that)?[:,]?\s+([\s\S]{2,2000}?)[.!]?$/i;
+const CORRECT_MEMORY =
+  /^(?:please\s+)?correct (?:the )?memory (?:that says\s+)?["“]([^"”]{1,500})["”]\s+to\s+["“]([^"”]{1,2000})["”]\s+(?:because|reason:)\s+["“]?([^"”]{1,1000}?)["”]?[.!]?$/i;
+const CORRECT_MEMORY_PLAIN =
+  /^(?:please\s+)?correct (?:the )?memory (?:that says\s+)?(.{1,500}?)\s+to\s+(.{1,2000}?)\s+(?:because|reason:)\s+(.{1,1000}?)[.!]?$/i;
 const LIST_MEMORY =
   /^(?:what do you (?:remember|know) about me|(?:show|list)(?: me)? (?:my |your )?memor(?:y|ies)|what have you remembered)\s*[?.!]*$/i;
 const FORGET_MEMORY =
@@ -36,6 +40,27 @@ const ECONOMY =
   /^(?:please\s+)?(?:(?:show|open|check|view|what(?:'s| is| are))(?:\s+me)?\s+)?(?:my\s+)?(?:knowledge economy|contributor (?:ledger|earnings|balance)|(?:contribution|knowledge) (?:earnings|rewards)|earnings)(?:\s+(?:summary|status|balance))?\s*[?.!]*$/i;
 const PUBLISH =
   /^(?:please\s+)?(?:publish|contribute|share (?:this |that )?(?:publicly|with everyone|with the (?:knowledge )?network)|add (?:this |that )?to the (?:living )?knowledge network)(?:\s+(?:this|that|the following))?(?:\s+knowledge)?(?:\s+that)?\s*[:,-]?\s+([\s\S]{10,2000})$/i;
+const CREATE_TASK =
+  /^(?:please\s+)?create (?:a )?task titled\s+["“]([^"”]{1,500})["”](?:\s+with (?:the )?note\s+["“]([^"”]{0,20000})["”])?[.!]?$/i;
+const CREATE_TASK_PLAIN_NOTE =
+  /^(?:please\s+)?create (?:a )?task titled\s+(.{1,500}?)\s+with (?:the )?note\s+(.{1,20000}?)[.!]?$/i;
+const CREATE_TASK_PLAIN = /^(?:please\s+)?create (?:a )?task titled\s+(.{1,500}?)[.!]?$/i;
+const UPDATE_TASK =
+  /^(?:please\s+)?update (?:the )?task\s+["“]([^"”]{1,500})["”]\s+with\s+(.{2,20000})[.!]?$/i;
+const UPDATE_TASK_PLAIN =
+  /^(?:please\s+)?update (?:the )?task\s+(.{1,500}?)\s+with\s+(.{2,20000})[.!]?$/i;
+const COMPLETE_TASK =
+  /^(?:please\s+)?(?:complete|finish|mark (?:as )?complete) (?:the )?task\s+["“]([^"”]{1,500})["”][.!]?$/i;
+const COMPLETE_TASK_PLAIN =
+  /^(?:please\s+)?(?:complete|finish|mark (?:as )?complete) (?:the )?task\s+(.{1,500}?)[.!]?$/i;
+const STORE_DOCUMENT =
+  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+["“]([^"”]{1,500})["”]\s+with (?:the )?content\s+["“]([\s\S]{0,2000000})["”][.!]?$/i;
+const STORE_DOCUMENT_PLAIN =
+  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+(.{1,500}?)\s+with (?:the )?content\s+([\s\S]{1,2000000}?)[.!]?$/i;
+const RETRIEVE_DOCUMENT =
+  /^(?:please\s+)?(?:open|retrieve|show me) (?:my |the )?document (?:named|titled)\s+["“]([^"”]{1,500})["”][.!?]*$/i;
+const RETRIEVE_DOCUMENT_PLAIN =
+  /^(?:please\s+)?(?:open|retrieve|show me) (?:my |the )?document (?:named|titled)\s+(.{1,500}?)[.!?]*$/i;
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
@@ -174,6 +199,45 @@ const intent = (value) => {
         : 'fact',
     };
   }
+  match = input.match(CORRECT_MEMORY) ?? input.match(CORRECT_MEMORY_PLAIN);
+  if (match) {
+    return {
+      kind: 'memory.correct',
+      target: text(match[1]),
+      content: text(match[2]),
+      reason: text(match[3]),
+    };
+  }
+  match =
+    input.match(CREATE_TASK) ??
+    input.match(CREATE_TASK_PLAIN_NOTE) ??
+    input.match(CREATE_TASK_PLAIN);
+  if (match) return { kind: 'task.create', title: text(match[1]), note: text(match[2]) };
+  match = input.match(COMPLETE_TASK) ?? input.match(COMPLETE_TASK_PLAIN);
+  if (match) return { kind: 'task.complete', target: text(match[1]) };
+  match = input.match(UPDATE_TASK) ?? input.match(UPDATE_TASK_PLAIN);
+  if (match) {
+    const changes = text(match[2]);
+    const title =
+      changes.match(/\btitle\s+["“]([^"”]{1,500})["”]/i)?.[1] ??
+      changes.match(/^title\s+(.{1,500}?)$/i)?.[1];
+    const note =
+      changes.match(/\bnote\s+["“]([\s\S]{0,20000}?)["”](?:\s+and|$)/i)?.[1] ??
+      changes.match(/^note\s+([\s\S]{1,20000}?)$/i)?.[1];
+    const state = changes.match(/\bstate\s+(open|in[_ ]progress|completed|cancelled)\b/i)?.[1];
+    if (!title && note == null && !state) return;
+    return {
+      kind: 'task.update',
+      target: text(match[1]),
+      ...(title ? { title: text(title) } : {}),
+      ...(note != null ? { note } : {}),
+      ...(state ? { state: state.toLowerCase().replace(' ', '_') } : {}),
+    };
+  }
+  match = input.match(STORE_DOCUMENT) ?? input.match(STORE_DOCUMENT_PLAIN);
+  if (match) return { kind: 'document.store', name: text(match[1]), content: match[2] };
+  match = input.match(RETRIEVE_DOCUMENT) ?? input.match(RETRIEVE_DOCUMENT_PLAIN);
+  if (match) return { kind: 'document.retrieve', target: text(match[1]) };
   match = input.match(THEME_PREFERENCE) ?? input.match(THEME_MODE);
   if (match) {
     const theme = match[1].toLowerCase() === 'automatic' ? 'system' : match[1].toLowerCase();

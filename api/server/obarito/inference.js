@@ -36,6 +36,12 @@ const PRIVATE_OPERATIONS = new Set([
   'memory.save',
   'memory.list',
   'memory.forget',
+  'memory.correct',
+  'task.create',
+  'task.update',
+  'task.complete',
+  'document.store',
+  'document.retrieve',
 ]);
 const PUBLIC_RIGHTS = {
   retrieve: true,
@@ -726,14 +732,56 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
         res.status(200).type(SSE_TYPE);
         return res.end(output);
       }
-      if (operation.kind === 'memory.save' || operation.kind === 'memory.forget') {
-        const action =
-          operation.kind === 'memory.save'
-            ? {
-                capability: 'memory.save',
-                metadata: { kind: operation.memoryKind, content: operation.content },
-              }
-            : { capability: 'memory.revoke', metadata: { target: 'everything' } };
+      const proposedAction = {
+        'memory.save': () => ({
+          capability: 'memory.save',
+          metadata: { kind: operation.memoryKind, content: operation.content },
+        }),
+        'memory.forget': () => ({
+          capability: 'memory.revoke',
+          metadata: { target: 'everything' },
+        }),
+        'memory.correct': () => ({
+          capability: 'memory.correct',
+          metadata: {
+            target: operation.target,
+            content: operation.content,
+            reason: operation.reason,
+          },
+        }),
+        'task.create': () => ({
+          capability: 'task.create',
+          metadata: { title: operation.title, note: operation.note },
+        }),
+        'task.update': () => ({
+          capability: 'task.update',
+          metadata: {
+            target: operation.target,
+            ...(operation.title ? { title: operation.title } : {}),
+            ...(operation.note !== undefined ? { note: operation.note } : {}),
+            ...(operation.state ? { state: operation.state } : {}),
+          },
+        }),
+        'task.complete': () => ({
+          capability: 'task.update',
+          metadata: { target: operation.target, state: 'completed' },
+        }),
+        'document.store': () => ({
+          capability: 'document.store',
+          metadata: {
+            name: operation.name,
+            mediaType: 'text/markdown',
+            content: operation.content,
+            provenance: { kind: 'direct' },
+          },
+        }),
+        'document.retrieve': () => ({
+          capability: 'document.retrieve',
+          metadata: { target: operation.target },
+        }),
+      }[operation.kind];
+      if (proposedAction) {
+        const action = proposedAction();
         const result = {
           schemaVersion: RESULT_VERSION,
           kind: 'approval',

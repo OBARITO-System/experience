@@ -57,6 +57,79 @@ describe('OBARITO conversational operations', () => {
     expect(intent('/obarito service discover {}')).toBeUndefined();
   });
 
+  it('recognizes only bounded, explicit task, document and correction intents', () => {
+    expect(
+      intent('Create a task titled "Call the clinic" with note "Ask for Saturday hours"'),
+    ).toEqual({
+      kind: 'task.create',
+      title: 'Call the clinic',
+      note: 'Ask for Saturday hours',
+    });
+    expect(intent('Update the task "Call the clinic" with note "Ask for Sunday hours"')).toEqual({
+      kind: 'task.update',
+      target: 'Call the clinic',
+      note: 'Ask for Sunday hours',
+    });
+    expect(intent('Complete the task "Call the clinic"')).toEqual({
+      kind: 'task.complete',
+      target: 'Call the clinic',
+    });
+    expect(
+      intent(
+        'Correct the memory "I prefer morning appointments" to "I prefer afternoon appointments" because "My schedule changed"',
+      ),
+    ).toEqual({
+      kind: 'memory.correct',
+      target: 'I prefer morning appointments',
+      content: 'I prefer afternoon appointments',
+      reason: 'My schedule changed',
+    });
+    expect(intent('Store a document named "Clinic notes" with content "Saturday at 10"')).toEqual({
+      kind: 'document.store',
+      name: 'Clinic notes',
+      content: 'Saturday at 10',
+    });
+    expect(intent('Show me my document named "Clinic notes"')).toEqual({
+      kind: 'document.retrieve',
+      target: 'Clinic notes',
+    });
+    expect(intent('Create a task titled Call the clinic with note Ask for Saturday hours')).toEqual(
+      {
+        kind: 'task.create',
+        title: 'Call the clinic',
+        note: 'Ask for Saturday hours',
+      },
+    );
+    expect(intent('Update the task Call the clinic with note Ask for Sunday hours')).toEqual({
+      kind: 'task.update',
+      target: 'Call the clinic',
+      note: 'Ask for Sunday hours',
+    });
+    expect(intent('Complete the task Call the clinic')).toEqual({
+      kind: 'task.complete',
+      target: 'Call the clinic',
+    });
+    expect(
+      intent('Correct memory I prefer mornings to I prefer afternoons because My schedule changed'),
+    ).toEqual({
+      kind: 'memory.correct',
+      target: 'I prefer mornings',
+      content: 'I prefer afternoons',
+      reason: 'My schedule changed',
+    });
+    expect(intent('Store document named Clinic notes with content Saturday at 10')).toEqual({
+      kind: 'document.store',
+      name: 'Clinic notes',
+      content: 'Saturday at 10',
+    });
+    expect(intent('Retrieve document named Clinic notes')).toEqual({
+      kind: 'document.retrieve',
+      target: 'Clinic notes',
+    });
+    expect(intent('Create some kind of task when appropriate')).toBeUndefined();
+    expect(intent('Update that task with my latest thoughts')).toBeUndefined();
+  });
+
   it('searches and reopens only the current user’s conversations', async () => {
     getConvosByCursor
       .mockResolvedValueOnce({

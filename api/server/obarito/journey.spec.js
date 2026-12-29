@@ -293,6 +293,59 @@ describe('OBARITO Living Knowledge Network journey', () => {
     expect(state.runs.at(-1).actor.subjectId).toBe(actors.guest.identityId);
   });
 
+  it('creates approval-gated personal proposals without invoking model inference', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+    const cases = [
+      [
+        'Create a task titled Call the clinic with note Ask for Saturday hours',
+        'task.create',
+        { title: 'Call the clinic', note: 'Ask for Saturday hours' },
+      ],
+      [
+        'Update the task Call the clinic with note Ask for Sunday hours',
+        'task.update',
+        { target: 'Call the clinic', note: 'Ask for Sunday hours' },
+      ],
+      [
+        'Complete the task Call the clinic',
+        'task.update',
+        { target: 'Call the clinic', state: 'completed' },
+      ],
+      [
+        'Store a document named Clinic notes with content Saturday at 10',
+        'document.store',
+        { name: 'Clinic notes', content: 'Saturday at 10' },
+      ],
+      ['Show me my document named Clinic notes', 'document.retrieve', { target: 'Clinic notes' }],
+      [
+        'Correct the memory I prefer mornings to I prefer afternoons because My schedule changed',
+        'memory.correct',
+        {
+          target: 'I prefer mornings',
+          content: 'I prefer afternoons',
+          reason: 'My schedule changed',
+        },
+      ],
+    ];
+
+    for (const [prompt, capability, metadata] of cases) {
+      const response = await ask(server, 'amina', prompt);
+      expect(response.status).toBe(200);
+      expect(resultOf(response)).toMatchObject({
+        status: 'pending',
+        actions: [
+          {
+            capability,
+            pendingApproval: true,
+            metadata,
+          },
+        ],
+      });
+    }
+    expect(state.runs).toEqual([]);
+  });
+
   it('returns a reviewable proposal before guest-grounded publication use', async () => {
     const { state, fetcher } = network();
     const server = app(fetcher);

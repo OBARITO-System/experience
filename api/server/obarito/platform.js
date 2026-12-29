@@ -379,11 +379,11 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
     }
   });
   proxy('get', '/platform/capabilities', '/capabilities', { private: true });
-  proxy('get', '/platform/personal/capabilities/actions', '/personal/capabilities/actions', {
+  proxy('get', '/platform/personal/capabilities', '/personal/capabilities', {
     private: true,
   });
   router.post(
-    '/platform/personal/capabilities/actions',
+    '/platform/personal/actions',
     requireJwtAuth,
     requireAccount,
     requireSameOrigin,
@@ -398,16 +398,13 @@ const createPlatformRouter = ({ config, fetcher = fetch } = {}) => {
       if (!cookie) return problem(res, 401, 'PLATFORM_SESSION_REQUIRED');
       let upstream;
       try {
-        upstream = await fetcher(
-          new URL('/v1/personal/capabilities/actions', config.platform.origin).href,
-          {
-            method: 'POST',
-            headers: proxyHeaders(req, cookie),
-            body: JSON.stringify(action),
-            redirect: 'error',
-            signal: AbortSignal.timeout(config.platform.timeoutMs),
-          },
-        );
+        upstream = await fetcher(new URL('/v1/personal/actions', config.platform.origin).href, {
+          method: 'POST',
+          headers: { ...proxyHeaders(req, cookie), origin: config.origin },
+          body: JSON.stringify(action),
+          redirect: 'error',
+          signal: AbortSignal.timeout(config.platform.timeoutMs),
+        });
       } catch {
         return problem(res, 503, 'PLATFORM_UNAVAILABLE');
       }

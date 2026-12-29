@@ -1,7 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import type { VoiceContinuation } from './continuation';
-import type { VoiceActor } from './service';
 
 const SCHEMA_VERSION = '1.1.0';
 
@@ -33,6 +32,13 @@ export interface VoiceGatewayConfig {
 export interface VoiceGatewayTarget {
   conversationId: string;
   generationCreatedAt: number;
+}
+
+export interface VoiceActor {
+  userId: string;
+  actorId: string;
+  tenantId: string;
+  scopes: string[];
 }
 
 export interface VoiceGatewayCreate {

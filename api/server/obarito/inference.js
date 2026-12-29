@@ -2,6 +2,12 @@ const crypto = require('crypto');
 const express = require('express');
 const { validateObaritoActions } = require('@librechat/api');
 const { requireJwtAuth } = require('~/server/middleware');
+const {
+  READ_ONLY,
+  confirmation,
+  execute: executePersonalAction,
+  pendingAction,
+} = require('./action');
 const { isAccount } = require('./auth');
 const { COOKIE, sessionValue } = require('./session');
 const {
@@ -143,6 +149,7 @@ const readRequest = (body, config) => {
   if (!text) throw new Error('invalid request');
   return {
     text,
+    messages: normalized,
     maxOutputTokens,
     stream: body.stream === true,
     history: historyOf(normalized),
@@ -511,6 +518,35 @@ const completion = (body, result) => ({
   },
 });
 
+const actionResult = (action, response) => ({
+  schemaVersion: RESULT_VERSION,
+  kind: 'approval',
+  id: crypto.randomUUID(),
+  content: {
+    capability: action.capability,
+    operationId: response.request.operationId,
+    status: response.nextAction ? 'pending_consent' : (response.result?.status ?? 'succeeded'),
+    ...(response.result?.revision !== undefined ? { revision: response.result.revision } : {}),
+    result: response.result?.result ?? response.result,
+  },
+  citations: response.result?.citations ?? [],
+  actions: response.nextAction ? [response.nextAction] : [],
+  status: response.nextAction ? 'pending' : 'completed',
+});
+
+const cancelledResult = (action) => ({
+  schemaVersion: RESULT_VERSION,
+  kind: 'approval',
+  id: crypto.randomUUID(),
+  content: {
+    capability: action.capability,
+    status: 'cancelled',
+  },
+  citations: [],
+  actions: [],
+  status: 'cancelled',
+});
+
 const directCompletion = (result, stream) => {
   const id = `obarito-command-${crypto.randomUUID()}`;
   if (stream) {
@@ -598,6 +634,36 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       return safeError(res, 400, error.code ?? 'INVALID_COMMAND');
     }
 
+    const pending = pendingAction(request.messages);
+    const decision = confirmation(request.text);
+    if (pending && decision) {
+      let result = cancelledResult(pending);
+      if (decision === 'confirmed') {
+        if (!isAccount(req)) return safeError(res, 401, 'PLATFORM_ACCOUNT_REQUIRED');
+        const session = sessionValue(req);
+        if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+        try {
+          const response = await executePersonalAction({
+            action: pending,
+            actor: req.obaritoActor,
+            config,
+            fetcher,
+            messages: request.messages,
+            session,
+            user: req.user,
+          });
+          result = actionResult(pending, response);
+        } catch (error) {
+          const status = [403, 404, 409, 412, 422, 428].includes(error.status) ? error.status : 503;
+          return safeError(res, status, error.code ?? 'PERSONAL_ACTION_REJECTED');
+        }
+      }
+      const output = directCompletion(result, request.stream);
+      if (!request.stream) return res.status(200).json(output);
+      res.status(200).type(SSE_TYPE);
+      return res.end(output);
+    }
+
     const operation = command ? undefined : intent(request.text);
     if (operation?.kind === 'knowledge.publish') {
       const actor = req.obaritoActor;
@@ -654,6 +720,28 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
             'Sign in or create an account to use private Workspace, memory, or Knowledge Economy features. You can keep chatting as a guest.',
           actions: [],
           status: 'completed',
+        };
+        const output = directCompletion(result, request.stream);
+        if (!request.stream) return res.status(200).json(output);
+        res.status(200).type(SSE_TYPE);
+        return res.end(output);
+      }
+      if (operation.kind === 'memory.save' || operation.kind === 'memory.forget') {
+        const action =
+          operation.kind === 'memory.save'
+            ? {
+                capability: 'memory.save',
+                metadata: { kind: operation.memoryKind, content: operation.content },
+              }
+            : { capability: 'memory.revoke', metadata: { target: 'everything' } };
+        const result = {
+          schemaVersion: RESULT_VERSION,
+          kind: 'approval',
+          id: crypto.randomUUID(),
+          content: action,
+          citations: [],
+          actions: [{ ...action, version: '1', pendingApproval: true }],
+          status: 'pending',
         };
         const output = directCompletion(result, request.stream);
         if (!request.stream) return res.status(200).json(output);
@@ -940,6 +1028,36 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
     const result = validResult(body, run.runId, config, request.searchItems, req.obaritoActor);
     if (!result) return safeError(res, 502, 'INVALID_INFERENCE_RESPONSE');
+    const immediate = result.actions.filter((action) => READ_ONLY.has(action.capability));
+    if (immediate.length > 0) {
+      const session = sessionValue(req);
+      if (!session || !isAccount(req)) {
+        return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+      }
+      try {
+        const outcomes = await Promise.all(
+          immediate.map(async (action) => {
+            const response = await executePersonalAction({
+              action,
+              actor: req.obaritoActor,
+              config,
+              fetcher,
+              messages: request.messages,
+              session,
+              user: req.user,
+            });
+            return actionResult(action, response).content;
+          }),
+        );
+        result.actionResults = outcomes;
+      } catch (error) {
+        return safeError(
+          res,
+          [403, 404, 409, 412, 422, 428].includes(error.status) ? error.status : 503,
+          error.code ?? 'PERSONAL_ACTION_REJECTED',
+        );
+      }
+    }
     if (result.citations.length === 0 && request.searchItems?.length) {
       result.citations = request.searchItems
         .filter((item) => item?.citation?.sourceId && item?.revisionId)

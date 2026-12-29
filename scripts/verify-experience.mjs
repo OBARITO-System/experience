@@ -47,6 +47,7 @@ const commands = [
       '--coverage=false',
       'server/obarito/config.spec.js',
       'server/obarito/auth.spec.js',
+      'server/obarito/action.spec.js',
       'server/obarito/inference.spec.js',
       'server/obarito/knowledge.spec.js',
       'server/obarito/platform.spec.js',

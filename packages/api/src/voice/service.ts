@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { ConversationVoiceStatus, IConversationVoiceSession } from '@librechat/data-schemas';
+import type { VoiceActor, VoiceGatewayDispatch, VoiceGatewayReadiness } from './gateway';
 import type { MintVoiceTokenInput, MintedVoiceToken, VoiceTokenConfig } from './token';
-import type { VoiceGatewayDispatch, VoiceGatewayReadiness } from './gateway';
 import type { VoiceContinuation } from './continuation';
 import { VoiceGatewayRequestError } from './gateway';
+
+export type { VoiceActor } from './gateway';
 
 export type VoiceErrorCode =
   | 'VOICE_NOT_CONFIGURED'
@@ -20,13 +22,6 @@ export type VoiceErrorCode =
 export type VoiceResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: { code: VoiceErrorCode; status: number; detail?: string } };
-
-export interface VoiceActor {
-  userId: string;
-  actorId: string;
-  tenantId: string;
-  scopes: string[];
-}
 
 export interface VoiceTarget {
   conversationId: string;

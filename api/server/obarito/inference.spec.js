@@ -2,9 +2,12 @@ jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (_req, _res, next) => next(),
 }));
 
+const express = require('express');
+const request = require('supertest');
 const {
   authorizeInference,
   buildRun,
+  createInferenceRouter,
   readEvents,
   readRequest,
   recoverRun,
@@ -22,11 +25,40 @@ const config = {
     maxCostMinorUnits: 0,
     maxStreamBytes: 1_000_000,
     timeoutMs: 300000,
+    runUrl: 'https://intelligence.obarito.test/v1/runs',
   },
   platform: {
+    origin: 'https://platform.obarito.test',
     grantsUrl: 'https://platform.obarito.test/v1/inference/grants',
+    memoryUrl: 'https://platform.obarito.test/v1/workspace/memory',
     timeoutMs: 5000,
   },
+};
+
+const marker = (result) =>
+  `<!--OBARITO_RESULT:${Buffer.from(JSON.stringify(result)).toString('base64url')}-->`;
+const pendingTask = {
+  capability: 'task.create',
+  version: '1',
+  pendingApproval: true,
+  metadata: { title: 'Call the clinic' },
+};
+const createApp = (fetcher, kind = 'password') => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.authStrategy = 'platform';
+    req.user = { id: 'user-1' };
+    req.obaritoActor = {
+      identityId: '123e4567-e89b-12d3-a456-426614174000',
+      tenantId: '123e4567-e89b-12d3-a456-426614174001',
+      kind,
+      scopes: ['inference:answer'],
+    };
+    next();
+  });
+  app.use(createInferenceRouter({ config, fetcher }));
+  return app;
 };
 
 describe('OBARITO inference adapter', () => {
@@ -44,6 +76,7 @@ describe('OBARITO inference adapter', () => {
     ).toEqual({
       history: '',
       text: 'hello',
+      messages: [{ role: 'user', content: 'hello' }],
       maxOutputTokens: 4096,
       stream: true,
     });
@@ -82,6 +115,334 @@ describe('OBARITO inference adapter', () => {
         outputTokenEstimate: 512,
       },
     });
+  });
+
+  it('executes one persisted pending action only after explicit confirmation', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({
+        operationId: '123e4567-e89b-12d3-a456-426614174002',
+        status: 'succeeded',
+        citations: [],
+        result: { id: '123e4567-e89b-12d3-a456-426614174003' },
+      }),
+    });
+    const prior = {
+      schemaVersion: 1,
+      kind: 'approval',
+      id: 'proposal-1',
+      content: { capability: 'task.create' },
+      actions: [pendingTask],
+      status: 'pending',
+    };
+
+    await request(createApp(fetcher))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send({
+        model: config.gateway.modelId,
+        messages: [
+          { role: 'user', content: 'Create a task' },
+          { role: 'assistant', content: marker(prior) },
+          { role: 'user', content: 'Yes, do it' },
+        ],
+      })
+      .expect(200);
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toBe('https://platform.obarito.test/v1/personal/actions');
+    expect(fetcher.mock.calls[0][1].headers.origin).toBe(config.origin);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      operation: 'task.create',
+      arguments: { title: 'Call the clinic' },
+    });
+  });
+
+  it('cancels a persisted pending action without a Platform call', async () => {
+    const fetcher = jest.fn();
+    const prior = {
+      schemaVersion: 1,
+      kind: 'approval',
+      id: 'proposal-1',
+      content: { capability: 'task.create' },
+      actions: [pendingTask],
+      status: 'pending',
+    };
+
+    await request(createApp(fetcher))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send({
+        model: config.gateway.modelId,
+        messages: [
+          { role: 'user', content: 'Create a task' },
+          { role: 'assistant', content: marker(prior) },
+          { role: 'user', content: 'No, cancel' },
+        ],
+      })
+      .expect(200);
+
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('turns a natural remember request into a pending, consent-bound action', async () => {
+    const fetcher = jest.fn();
+    const response = await request(createApp(fetcher))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send({
+        model: config.gateway.modelId,
+        messages: [{ role: 'user', content: 'Remember that I prefer morning appointments.' }],
+      })
+      .expect(200);
+    const encoded = response.body.choices[0].message.content.match(
+      /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/,
+    )[1];
+    const result = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+
+    expect(result).toMatchObject({
+      status: 'pending',
+      actions: [
+        {
+          capability: 'memory.save',
+          pendingApproval: true,
+          metadata: {
+            kind: 'preference',
+            content: 'I prefer morning appointments',
+          },
+        },
+      ],
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('executes an immediate read-only model action only for an account', async () => {
+    const actionCalls = [];
+    const fetcher = jest.fn(async (url, options = {}) => {
+      if (url === config.platform.memoryUrl) {
+        return { ok: true, status: 200, json: async () => ({ items: [] }) };
+      }
+      if (url === config.platform.grantsUrl) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: 'grant-1',
+            actorId: '123e4567-e89b-12d3-a456-426614174000',
+            tenantId: '123e4567-e89b-12d3-a456-426614174001',
+            sessionId: 'session-1',
+            audience: 'experience',
+            scope: 'inference:answer',
+          }),
+        };
+      }
+      if (url === `${config.platform.grantsUrl}/grant-1/verify`) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            permitted: true,
+            grantId: 'grant-1',
+            actorId: '123e4567-e89b-12d3-a456-426614174000',
+            tenantId: '123e4567-e89b-12d3-a456-426614174001',
+            sessionId: 'session-1',
+            audience: 'experience',
+            scope: 'inference:answer',
+          }),
+        };
+      }
+      if (url === config.gateway.runUrl) {
+        const run = JSON.parse(options.body);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              schemaVersion: '1.0.0',
+              runId: run.runId,
+              status: 'completed',
+              model: {
+                manifestId: config.gateway.modelId,
+                digest: config.gateway.modelDigest,
+                version: '1',
+                kind: 'text',
+                evaluationStatus: 'approved',
+              },
+              proposal: {
+                kind: 'text',
+                content: 'Here are your remembered items.',
+                citations: [],
+                actions: [
+                  {
+                    capability: 'memory.list',
+                    version: '1',
+                    pendingApproval: false,
+                    metadata: { limit: 5 },
+                  },
+                ],
+              },
+              usage: { inputTokens: 1, outputTokens: 1 },
+            }),
+        };
+      }
+      if (url === 'https://platform.obarito.test/v1/personal/actions') {
+        actionCalls.push(JSON.parse(options.body));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            operationId: '123e4567-e89b-12d3-a456-426614174002',
+            status: 'succeeded',
+            citations: [],
+            result: [],
+          }),
+        };
+      }
+      if (url === `${config.platform.grantsUrl}/grant-1` && options.method === 'DELETE') {
+        return { ok: true, status: 204 };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const response = await request(createApp(fetcher))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send({
+        model: config.gateway.modelId,
+        messages: [{ role: 'user', content: 'hello' }],
+      });
+    expect(response.status).toBe(200);
+
+    expect(actionCalls).toHaveLength(1);
+    expect(actionCalls[0]).toMatchObject({
+      operation: 'memory.list',
+      arguments: { limit: 5 },
+    });
+    const encoded = response.body.choices[0].message.content.match(
+      /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/,
+    )[1];
+    expect(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')).actionResults).toEqual([
+      expect.objectContaining({
+        capability: 'memory.list',
+        status: 'succeeded',
+        result: [],
+      }),
+    ]);
+
+    actionCalls.length = 0;
+    await request(createApp(fetcher, 'guest'))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=guest')
+      .send({
+        model: config.gateway.modelId,
+        messages: [{ role: 'user', content: 'hello' }],
+      })
+      .expect(502);
+    expect(actionCalls).toHaveLength(0);
+  });
+
+  it('turns the exact Intelligence semantic proposal into a pending action', async () => {
+    const fetcher = jest.fn(async (url, options = {}) => {
+      if (url === config.platform.memoryUrl) {
+        return { ok: true, status: 200, json: async () => ({ items: [] }) };
+      }
+      if (String(url).startsWith(config.platform.grantsUrl) && options.method !== 'DELETE') {
+        if (String(url).endsWith('/verify')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              permitted: true,
+              grantId: 'grant-1',
+              actorId: '123e4567-e89b-12d3-a456-426614174000',
+              tenantId: '123e4567-e89b-12d3-a456-426614174001',
+              sessionId: 'session-1',
+              audience: 'experience',
+              scope: 'inference:answer',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: 'grant-1',
+            actorId: '123e4567-e89b-12d3-a456-426614174000',
+            tenantId: '123e4567-e89b-12d3-a456-426614174001',
+            sessionId: 'session-1',
+            audience: 'experience',
+            scope: 'inference:answer',
+          }),
+        };
+      }
+      if (String(url).endsWith('/grant-1') && options.method === 'DELETE') {
+        return { ok: true, status: 204 };
+      }
+      if (url === config.gateway.runUrl) {
+        const run = JSON.parse(options.body);
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              schemaVersion: '1.0.0',
+              runId: run.runId,
+              status: 'completed',
+              model: {
+                manifestId: config.gateway.modelId,
+                digest: config.gateway.modelDigest,
+                version: '1',
+                kind: 'text',
+                evaluationStatus: 'approved',
+              },
+              proposal: {
+                kind: 'text',
+                content: 'I can create that task after your approval.',
+                citations: [],
+                actions: [
+                  {
+                    schemaVersion: '1.0.0',
+                    type: 'task.propose',
+                    actionId: 'task-action-1',
+                    resourceRoot: '/api/platform/tasks',
+                    title: 'Call the clinic',
+                    text: 'Call tomorrow morning.',
+                    citations: [],
+                  },
+                ],
+              },
+              usage: { inputTokens: 1, outputTokens: 1 },
+            }),
+        };
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const response = await request(createApp(fetcher))
+      .post('/v1/chat/completions')
+      .set('Cookie', 'obarito_session=opaque')
+      .send({
+        model: config.gateway.modelId,
+        messages: [{ role: 'user', content: 'hello' }],
+      });
+    expect(response.status).toBe(200);
+    const encoded = response.body.choices[0].message.content.match(
+      /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/,
+    )[1];
+    const result = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+
+    expect(result).toMatchObject({
+      status: 'completed',
+      actions: [
+        {
+          capability: 'task.create',
+          pendingApproval: true,
+          metadata: { title: 'Call the clinic', note: 'Call tomorrow morning.' },
+        },
+      ],
+    });
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/personal/actions'))).toHaveLength(0);
   });
 
   it('transports bounded inline attachments without treating them as text history', () => {

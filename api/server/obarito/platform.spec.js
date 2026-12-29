@@ -24,6 +24,7 @@ const request = require('supertest');
 const { createPlatformRouter } = require('./platform');
 
 const config = {
+  origin: 'https://experience.obarito.test',
   platform: {
     origin: 'https://platform.obarito.test',
     timeoutMs: 1000,
@@ -192,12 +193,12 @@ describe('OBARITO Platform adapter', () => {
       }),
     });
     const response = await request(createApp(fetcher))
-      .get('/api/platform/personal/capabilities/actions')
+      .get('/api/platform/personal/capabilities')
       .set('Cookie', 'obarito_session=opaque');
 
     expect(response.status).toBe(200);
     expect(fetcher).toHaveBeenCalledWith(
-      'https://platform.obarito.test/v1/personal/capabilities/actions',
+      'https://platform.obarito.test/v1/personal/capabilities',
       expect.objectContaining({
         method: 'GET',
         headers: {
@@ -209,26 +210,27 @@ describe('OBARITO Platform adapter', () => {
   });
 
   it('executes an allowlisted personal action without actor or credential overrides', async () => {
+    const operationId = '123e4567-e89b-12d3-a456-426614174000';
     const fetcher = jest.fn().mockResolvedValue({
       ok: true,
       status: 202,
       headers: { get: () => null },
-      json: async () => ({ operationId: 'operation-1', status: 'accepted' }),
+      json: async () => ({ operationId, status: 'succeeded' }),
     });
     const action = {
-      operationId: 'operation-1',
+      operationId,
       operation: 'task.create',
-      arguments: { title: 'Follow up', conversationId: 'conversation-1' },
+      arguments: { title: 'Follow up' },
     };
     const response = await request(createApp(fetcher))
-      .post('/api/platform/personal/capabilities/actions')
+      .post('/api/platform/personal/actions')
       .set('Cookie', 'obarito_session=opaque')
       .set('Idempotency-Key', 'operation-1-idempotency-key')
       .send(action);
 
     expect(response.status).toBe(202);
     expect(fetcher).toHaveBeenCalledWith(
-      'https://platform.obarito.test/v1/personal/capabilities/actions',
+      'https://platform.obarito.test/v1/personal/actions',
       expect.objectContaining({
         method: 'POST',
         headers: {
@@ -236,6 +238,7 @@ describe('OBARITO Platform adapter', () => {
           cookie: 'obarito_session=opaque',
           'content-type': 'application/json',
           'idempotency-key': 'operation-1-idempotency-key',
+          origin: config.origin,
         },
         body: JSON.stringify(action),
       }),
@@ -246,22 +249,22 @@ describe('OBARITO Platform adapter', () => {
     const fetcher = jest.fn();
     const app = createApp(fetcher);
     const action = {
-      operationId: 'operation-1',
+      operationId: '123e4567-e89b-12d3-a456-426614174000',
       operation: 'memory.save',
       arguments: { text: 'private memory' },
     };
     const guest = await request(app)
-      .post('/api/platform/personal/capabilities/actions')
+      .post('/api/platform/personal/actions')
       .set('Cookie', 'obarito_session=guest')
       .set('x-test-kind', 'guest')
       .set('Idempotency-Key', 'operation-1-idempotency-key')
       .send(action);
     const unkeyed = await request(app)
-      .post('/api/platform/personal/capabilities/actions')
+      .post('/api/platform/personal/actions')
       .set('Cookie', 'obarito_session=opaque')
       .send(action);
     const forged = await request(app)
-      .post('/api/platform/personal/capabilities/actions')
+      .post('/api/platform/personal/actions')
       .set('Cookie', 'obarito_session=opaque')
       .set('Idempotency-Key', 'operation-1-idempotency-key')
       .send({ ...action, arguments: { tenantId: 'other-tenant' } });

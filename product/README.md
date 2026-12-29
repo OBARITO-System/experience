@@ -75,8 +75,8 @@ existing lifecycle API, returns only `{ "url": "...", "token": "..." }`, and lea
 `/api/obarito/v1/voice/*` unchanged.
 
 Authenticated personal operations are discovered and executed through
-`/api/platform/personal/capabilities/actions`, which proxies the exact Platform
-`/v1/personal/capabilities/actions` facade. Experience forwards only the Platform session cookie,
+`/api/platform/personal/actions`, backed by Platform
+`/v1/personal/capabilities` discovery. Experience forwards only the Platform session cookie,
 an explicit idempotency key and a strictly allowlisted operation/argument envelope; actor,
 tenant and credential override fields are rejected.
 

@@ -75,6 +75,32 @@ const network = () => {
     const cookie = init.headers?.cookie;
     if (url.startsWith(KNOWLEDGE)) {
       state.knowledgeCalls.push({ pathname, headers: init.headers, body });
+      if (pathname === '/v1/knowledge/contributions/prepare') {
+        return json(
+          {
+            entity: { id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b00' },
+            source: { id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b01' },
+            contribution: {
+              id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02',
+              revisionId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b03',
+            },
+            state: 'proposed',
+            consent: { state: 'not_granted', requiredForPublic: true },
+          },
+          201,
+        );
+      }
+      if (pathname === '/v1/knowledge/contributions/019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02/consent') {
+        return json(
+          {
+            id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b04',
+            contributionId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02',
+            revisionId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b03',
+            publicRetrieval: true,
+          },
+          201,
+        );
+      }
       if (pathname === '/v1/knowledge/entities') {
         state.label = body.label;
         return json({ id: 'entity-1', label: body.label }, 201, { etag: '"1"' });
@@ -292,6 +318,44 @@ describe('OBARITO Living Knowledge Network journey', () => {
       ],
     });
     expect(state.knowledgeCalls).toEqual([]);
+    const prepared = await askMessages(server, 'amina', [
+      { role: 'user', content: 'Publish: The Mirpur community clinic tests well water.' },
+      { role: 'assistant', content: published.body.choices[0].message.content },
+      { role: 'user', content: 'Yes, do it' },
+    ]);
+    expect(prepared.status).toBe(200);
+    const preparation = resultOf(prepared);
+    expect(preparation).toMatchObject({
+      status: 'pending',
+      actions: [
+        {
+          capability: 'knowledge.contribution.consent',
+          pendingApproval: true,
+          metadata: {
+            contributionId: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02',
+            publicRetrieval: true,
+          },
+        },
+      ],
+    });
+    const consented = await askMessages(server, 'amina', [
+      { role: 'user', content: 'Yes, do it' },
+      { role: 'assistant', content: prepared.body.choices[0].message.content },
+      { role: 'user', content: 'Yes, publish this' },
+    ]);
+    expect(consented.status).toBe(200);
+    expect(resultOf(consented)).toMatchObject({
+      status: 'completed',
+      actions: [],
+      content: {
+        capability: 'knowledge.contribution.consent',
+        result: { publicRetrieval: true },
+      },
+    });
+    expect(state.knowledgeCalls.map(({ pathname }) => pathname)).toEqual([
+      '/v1/knowledge/contributions/prepare',
+      '/v1/knowledge/contributions/019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02/consent',
+    ]);
     state.documents.push({
       id: 'document-1',
       ownerId: actors.amina.identityId,

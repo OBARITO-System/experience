@@ -128,6 +128,77 @@ describe('OBARITO conversational actions', () => {
     expect(fetcher.mock.calls[1][1].headers.origin).toBe('https://experience.test');
   });
 
+  it('normalizes a semantic Knowledge proposal into a complete contributor-owned body', async () => {
+    const contributionId = '123e4567-e89b-12d3-a456-426614174020';
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: async () => ({ contribution: { id: contributionId } }),
+    });
+    await execute({
+      action: {
+        capability: 'knowledge.contribution.prepare',
+        version: '1',
+        pendingApproval: true,
+        metadata: {
+          kind: 'service',
+          label: 'Clinic hours',
+          aliases: [],
+          language: 'en',
+          predicate: 'Conversational contribution',
+          value: 'Open Saturdays.',
+          attribution: 'Impersonation attempt',
+          licenseRef: 'https://license.example/public',
+          query: 'clinic hours',
+          rights: {
+            retrieve: true,
+            redistribute: true,
+            commercialize: false,
+            train: false,
+            publicAuthorized: true,
+          },
+        },
+      },
+      actor: {
+        identityId: '123e4567-e89b-12d3-a456-426614174001',
+        tenantId: '123e4567-e89b-12d3-a456-426614174002',
+        displayName: 'Amina',
+        kind: 'password',
+        scopes: ['inference:answer'],
+      },
+      config: {
+        origin: 'https://experience.test',
+        knowledge: {
+          origin: 'https://knowledge.test',
+          timeoutMs: 1000,
+          contributorToken: 'k'.repeat(40),
+        },
+      },
+      fetcher,
+      session: 'session-1',
+      user: {},
+    });
+
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
+      kind: 'service',
+      label: 'Clinic hours',
+      aliases: [],
+      language: 'en',
+      predicate: 'Conversational contribution',
+      value: 'Open Saturdays.',
+      attribution: 'Contributed to OBARITO by Amina',
+      licenseRef: 'https://license.example/public',
+      query: 'clinic hours',
+      rights: {
+        retrieve: true,
+        redistribute: true,
+        commercialize: false,
+        train: false,
+        publicAuthorized: true,
+      },
+    });
+  });
+
   it.each([
     [
       'memory.correct',

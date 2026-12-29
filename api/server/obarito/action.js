@@ -5,6 +5,13 @@ const { COOKIE } = require('./session');
 
 const JSON_TYPE = 'application/json';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PUBLIC_RIGHTS = {
+  retrieve: true,
+  redistribute: true,
+  commercialize: false,
+  train: false,
+  publicAuthorized: true,
+};
 const RESULT = /<!--OBARITO_RESULT:([A-Za-z0-9_-]+)-->/g;
 const CONFIRM =
   /^(?:(?:yes|yep|correct)[,.! ]*)?(?:please )?(?:confirm|approve|do it|go ahead|publish (?:it|this)|withdraw (?:it|this)|forget (?:it|everything)|correct (?:it|this))[,.! ]*$/i;
@@ -109,7 +116,19 @@ const executeKnowledge = async ({ action, actor, config, fetcher, idempotencyKey
   let path;
   let body;
   if (action.capability === 'knowledge.contribution.prepare') {
-    const keys = new Set(['kind', 'label', 'aliases', 'language', 'predicate', 'value', 'rights']);
+    const keys = new Set([
+      'kind',
+      'label',
+      'aliases',
+      'language',
+      'predicate',
+      'value',
+      'attribution',
+      'licenseRef',
+      'rights',
+      'query',
+    ]);
+    const rights = metadata.rights;
     if (
       !Object.keys(metadata).every((key) => keys.has(key)) ||
       typeof metadata.kind !== 'string' ||
@@ -118,14 +137,33 @@ const executeKnowledge = async ({ action, actor, config, fetcher, idempotencyKey
       typeof metadata.predicate !== 'string' ||
       metadata.value === undefined ||
       (metadata.aliases !== undefined && !Array.isArray(metadata.aliases)) ||
-      !metadata.rights ||
-      typeof metadata.rights !== 'object' ||
-      Array.isArray(metadata.rights)
+      (metadata.licenseRef !== undefined &&
+        (typeof metadata.licenseRef !== 'string' ||
+          !metadata.licenseRef.trim() ||
+          metadata.licenseRef.length > 500)) ||
+      (metadata.query !== undefined &&
+        (typeof metadata.query !== 'string' ||
+          !metadata.query.trim() ||
+          metadata.query.length > 500)) ||
+      !rights ||
+      typeof rights !== 'object' ||
+      Array.isArray(rights) ||
+      !Object.keys(PUBLIC_RIGHTS).every(
+        (key) => typeof rights[key] === 'boolean' && rights[key] === PUBLIC_RIGHTS[key],
+      )
     ) {
       throw failure('INVALID_KNOWLEDGE_ACTION');
     }
     path = '/v1/knowledge/contributions/prepare';
-    body = metadata;
+    const displayName =
+      typeof actor.displayName === 'string' && actor.displayName.trim()
+        ? actor.displayName.trim().slice(0, 500)
+        : 'the authenticated OBARITO contributor';
+    body = {
+      ...metadata,
+      attribution: `Contributed to OBARITO by ${displayName}`,
+      rights: { ...PUBLIC_RIGHTS },
+    };
   } else if (action.capability === 'knowledge.contribution.consent') {
     if (
       !Object.keys(metadata).every((key) => ['contributionId', 'publicRetrieval'].includes(key)) ||

@@ -442,7 +442,14 @@ describe('OBARITO Living Knowledge Network journey', () => {
           pendingApproval: true,
           metadata: {
             label: 'The Mirpur community clinic',
-            rights: { redistribute: true, publicAuthorized: true },
+            attribution: 'Contributed to OBARITO by Amina',
+            rights: {
+              retrieve: true,
+              redistribute: true,
+              commercialize: false,
+              train: false,
+              publicAuthorized: true,
+            },
           },
         },
       ],
@@ -486,6 +493,18 @@ describe('OBARITO Living Knowledge Network journey', () => {
       '/v1/knowledge/contributions/prepare',
       '/v1/knowledge/contributions/019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b02/consent',
     ]);
+    expect(state.knowledgeCalls[0].body).toEqual(
+      expect.objectContaining({
+        attribution: 'Contributed to OBARITO by Amina',
+        rights: {
+          retrieve: true,
+          redistribute: true,
+          commercialize: false,
+          train: false,
+          publicAuthorized: true,
+        },
+      }),
+    );
     state.documents.push({
       id: 'document-1',
       ownerId: actors.amina.identityId,

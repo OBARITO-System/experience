@@ -246,7 +246,13 @@ const semanticAction = (value: Record<string, unknown>): ObaritoAction | undefin
       language: value.language ?? 'en',
       predicate: 'Conversational contribution',
       value: value.text,
-      rights: { retrieve: true, redistribute: true, publicAuthorized: true },
+      rights: {
+        retrieve: true,
+        redistribute: true,
+        commercialize: false,
+        train: false,
+        publicAuthorized: true,
+      },
     };
   } else {
     return;

@@ -145,6 +145,49 @@ describe('OBARITO conversational action policy', () => {
     ).toBeUndefined();
   });
 
+  it('translates provider contributions with the complete public-rights contract', () => {
+    expect(
+      validateObaritoActions(
+        [
+          {
+            schemaVersion: '1.0.0',
+            type: 'contribution.propose',
+            actionId: 'contribution-action-1',
+            resourceRoot: '/api/platform/contributor',
+            title: 'Clinic hours',
+            text: 'Open on Saturdays.',
+            language: 'en',
+            consentRequested: false,
+            evidenceIds: ['fixture-source:fixture-revision'],
+            citations: [],
+          },
+        ],
+        policy,
+      ),
+    ).toEqual([
+      {
+        capability: 'knowledge.contribution.prepare',
+        version: '1',
+        pendingApproval: true,
+        metadata: {
+          kind: 'service',
+          label: 'Clinic hours',
+          aliases: [],
+          language: 'en',
+          predicate: 'Conversational contribution',
+          value: 'Open on Saturdays.',
+          rights: {
+            retrieve: true,
+            redistribute: true,
+            commercialize: false,
+            train: false,
+            publicAuthorized: true,
+          },
+        },
+      },
+    ]);
+  });
+
   it.each([
     ['memory.propose', '/api/platform/memory', 'correct', 'morning appointments', 'memory.correct'],
     ['memory.propose', '/api/platform/memory', 'forget', 'morning appointments', 'memory.revoke'],

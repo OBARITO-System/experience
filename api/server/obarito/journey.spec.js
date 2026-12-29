@@ -308,7 +308,7 @@ describe('OBARITO Living Knowledge Network journey', () => {
         { target: 'Call the clinic', note: 'Ask for Sunday hours' },
       ],
       [
-        'Complete the task Call the clinic',
+        'Complete the task titled "Call the clinic".',
         'task.update',
         { target: 'Call the clinic', state: 'completed' },
       ],

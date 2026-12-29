@@ -64,6 +64,21 @@ const RETRIEVE_DOCUMENT_PLAIN =
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 
+const targetOf = (value) => {
+  let target = text(value)
+    .replace(/^(?:titled|called|named)\s+/i, '')
+    .trim();
+  target = target.replace(/[.!?]+$/u, '').trim();
+  if (
+    (target.startsWith('"') && target.endsWith('"')) ||
+    (target.startsWith('“') && target.endsWith('”')) ||
+    (target.startsWith("'") && target.endsWith("'"))
+  ) {
+    target = target.slice(1, -1).trim();
+  }
+  return target.replace(/[.!?]+$/u, '').trim();
+};
+
 const preferenceLocale = (value) => {
   const key = value.trim().toLowerCase().replace(/_/g, '-');
   const codes = [
@@ -214,7 +229,7 @@ const intent = (value) => {
     input.match(CREATE_TASK_PLAIN);
   if (match) return { kind: 'task.create', title: text(match[1]), note: text(match[2]) };
   match = input.match(COMPLETE_TASK) ?? input.match(COMPLETE_TASK_PLAIN);
-  if (match) return { kind: 'task.complete', target: text(match[1]) };
+  if (match) return { kind: 'task.complete', target: targetOf(match[1]) };
   match = input.match(UPDATE_TASK) ?? input.match(UPDATE_TASK_PLAIN);
   if (match) {
     const changes = text(match[2]);
@@ -228,7 +243,7 @@ const intent = (value) => {
     if (!title && note == null && !state) return;
     return {
       kind: 'task.update',
-      target: text(match[1]),
+      target: targetOf(match[1]),
       ...(title ? { title: text(title) } : {}),
       ...(note != null ? { note } : {}),
       ...(state ? { state: state.toLowerCase().replace(' ', '_') } : {}),

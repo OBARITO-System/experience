@@ -109,6 +109,17 @@ describe('OBARITO conversational operations', () => {
       kind: 'task.complete',
       target: 'Call the clinic',
     });
+    expect(intent('Complete the task titled "Call the clinic".')).toEqual({
+      kind: 'task.complete',
+      target: 'Call the clinic',
+    });
+    expect(
+      intent('Update the task named "Call the clinic" with note "Ask about Saturday"'),
+    ).toEqual({
+      kind: 'task.update',
+      target: 'Call the clinic',
+      note: 'Ask about Saturday',
+    });
     expect(
       intent('Correct memory I prefer mornings to I prefer afternoons because My schedule changed'),
     ).toEqual({

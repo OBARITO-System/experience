@@ -54,9 +54,9 @@ const COMPLETE_TASK =
 const COMPLETE_TASK_PLAIN =
   /^(?:please\s+)?(?:complete|finish|mark (?:as )?complete) (?:the )?task\s+(.{1,500}?)[.!]?$/i;
 const STORE_DOCUMENT =
-  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+["“]([^"”]{1,500})["”]\s+with (?:the )?content\s+["“]([\s\S]{0,2000000})["”][.!]?$/i;
+  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+["“]([^"”]{1,500})["”]\s+(?:with (?:the )?content|containing)\s+["“]([\s\S]{0,2000000})["”][.!]?$/i;
 const STORE_DOCUMENT_PLAIN =
-  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+(.{1,500}?)\s+with (?:the )?content\s+([\s\S]{1,2000000}?)[.!]?$/i;
+  /^(?:please\s+)?(?:save|store) (?:a )?document (?:named|titled)\s+(.{1,500}?)\s+(?:with (?:the )?content|containing)\s+([\s\S]{1,2000000}?)[.!]?$/i;
 const RETRIEVE_DOCUMENT =
   /^(?:please\s+)?(?:open|retrieve|show me) (?:my |the )?document (?:named|titled)\s+["“]([^"”]{1,500})["”][.!?]*$/i;
 const RETRIEVE_DOCUMENT_PLAIN =

@@ -133,6 +133,20 @@ describe('OBARITO conversational operations', () => {
       name: 'Clinic notes',
       content: 'Saturday at 10',
     });
+    expect(
+      intent('Store a document named "checkup-1.md" containing "Bring previous reports"'),
+    ).toEqual({
+      kind: 'document.store',
+      name: 'checkup-1.md',
+      content: 'Bring previous reports',
+    });
+    expect(intent('Store a document named checkup-1.md containing Bring previous reports')).toEqual(
+      {
+        kind: 'document.store',
+        name: 'checkup-1.md',
+        content: 'Bring previous reports',
+      },
+    );
     expect(intent('Retrieve document named Clinic notes')).toEqual({
       kind: 'document.retrieve',
       target: 'Clinic notes',

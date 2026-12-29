@@ -156,6 +156,37 @@ const network = () => {
       return json({ eligible: true }, 202);
     }
     if (url === `${PLATFORM}/v1/workspace/memory`) return json({ items: [] });
+    if (url === `${PLATFORM}/v1/personal/actions`) {
+      if (body.operation === 'document.store') {
+        const document = {
+          id: '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b20',
+          version: 1,
+          ...body.arguments,
+        };
+        state.documents.push(document);
+        return json(
+          {
+            operationId: body.operationId,
+            status: 'succeeded',
+            revision: 1,
+            citations: [],
+            result: document,
+          },
+          201,
+        );
+      }
+      if (body.operation === 'document.retrieve') {
+        const document = state.documents.find((item) => item.id === body.arguments.documentId);
+        return document
+          ? json({
+              operationId: body.operationId,
+              status: 'succeeded',
+              citations: [],
+              result: document,
+            })
+          : json({ code: 'not_found' }, 404);
+      }
+    }
     if (url.startsWith(`${PLATFORM}/v1/inference/grants`)) {
       const actor = Object.values(actors).find((item) => cookie === `obarito_session=${item.kind}`);
       const grant = {
@@ -317,7 +348,6 @@ describe('OBARITO Living Knowledge Network journey', () => {
         'document.store',
         { name: 'Clinic notes', content: 'Saturday at 10' },
       ],
-      ['Show me my document named Clinic notes', 'document.retrieve', { target: 'Clinic notes' }],
       [
         'Correct the memory I prefer mornings to I prefer afternoons because My schedule changed',
         'memory.correct',
@@ -343,6 +373,53 @@ describe('OBARITO Living Knowledge Network journey', () => {
         ],
       });
     }
+    expect(state.runs).toEqual([]);
+  });
+
+  it('stores a document after confirmation and retrieves it immediately', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+    const proposal = await ask(
+      server,
+      'amina',
+      'Store a document named "checkup.md" containing "Bring previous reports"',
+    );
+    expect(resultOf(proposal)).toMatchObject({
+      status: 'pending',
+      actions: [{ capability: 'document.store', pendingApproval: true }],
+    });
+    const stored = await askMessages(server, 'amina', [
+      { role: 'user', content: 'Store a document' },
+      { role: 'assistant', content: proposal.body.choices[0].message.content },
+      { role: 'user', content: 'Yes, do it' },
+    ]);
+    expect(resultOf(stored)).toMatchObject({
+      status: 'completed',
+      content: {
+        capability: 'document.store',
+        result: { name: 'checkup.md', content: 'Bring previous reports' },
+      },
+    });
+    const opened = await askMessages(server, 'amina', [
+      { role: 'user', content: 'Store a document' },
+      { role: 'assistant', content: proposal.body.choices[0].message.content },
+      { role: 'user', content: 'Yes, do it' },
+      { role: 'assistant', content: stored.body.choices[0].message.content },
+      { role: 'user', content: 'Open the document named "checkup.md"' },
+    ]);
+    expect(resultOf(opened)).toMatchObject({
+      status: 'completed',
+      actions: [],
+      content: {
+        capability: 'document.retrieve',
+        result: { name: 'checkup.md', content: 'Bring previous reports' },
+      },
+    });
+    expect(state.runs).toEqual([]);
+
+    const guest = await ask(app(fetcher), 'guest', 'Open the document named "checkup.md"');
+    expect(resultOf(guest)).toMatchObject({ status: 'completed', actions: [] });
+    expect(resultOf(guest).content).toContain('Sign in or create an account');
     expect(state.runs).toEqual([]);
   });
 

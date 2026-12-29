@@ -782,6 +782,31 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
       }[operation.kind];
       if (proposedAction) {
         const action = proposedAction();
+        if (READ_ONLY.has(action.capability)) {
+          const session = sessionValue(req);
+          if (!session) return safeError(res, 401, 'PLATFORM_SESSION_REQUIRED');
+          try {
+            const response = await executePersonalAction({
+              action: { ...action, version: '1', pendingApproval: false },
+              actor: req.obaritoActor,
+              config,
+              fetcher,
+              messages: request.messages,
+              session,
+              user: req.user,
+            });
+            const result = actionResult(action, response);
+            const output = directCompletion(result, request.stream);
+            if (!request.stream) return res.status(200).json(output);
+            res.status(200).type(SSE_TYPE);
+            return res.end(output);
+          } catch (error) {
+            const status = [403, 404, 409, 412, 422, 428].includes(error.status)
+              ? error.status
+              : 503;
+            return safeError(res, status, error.code ?? 'PERSONAL_ACTION_REJECTED');
+          }
+        }
         const result = {
           schemaVersion: RESULT_VERSION,
           kind: 'approval',

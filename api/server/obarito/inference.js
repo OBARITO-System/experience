@@ -308,6 +308,24 @@ const revokeGrant = async ({ authorization, config, fetcher }) => {
   }
 };
 
+const sourceIdOf = (item) => {
+  if (typeof item?.citation?.sourceId === 'string') return item.citation.sourceId;
+  return typeof item?.sourceId === 'string' ? item.sourceId : undefined;
+};
+const revisionIdOf = (item) => {
+  if (typeof item?.revisionId === 'string') return item.revisionId;
+  return typeof item?.citation?.revisionId === 'string' ? item.citation.revisionId : undefined;
+};
+const claimTextOf = (item) => {
+  if (typeof item?.snippet === 'string' && item.snippet.length > 0) return item.snippet;
+  return typeof item?.localized?.claimValue === 'string' ? item.localized.claimValue : '';
+};
+const evidenceTextOf = (item) =>
+  [item?.title, claimTextOf(item)]
+    .filter((value) => typeof value === 'string' && value.length > 0)
+    .join('\n')
+    .trim();
+
 const validResult = (body, runId, config, searchItems = [], actor) => {
   if (
     !body ||
@@ -350,8 +368,7 @@ const validResult = (body, runId, config, searchItems = [], actor) => {
     citations: body.proposal.citations.map((citation) => {
       const hit = searchItems.find(
         (item) =>
-          item?.citation?.sourceId === citation.sourceId &&
-          item?.citation?.revisionId === citation.revisionId,
+          sourceIdOf(item) === citation.sourceId && revisionIdOf(item) === citation.revisionId,
       );
       return citationOf(hit, citation.sourceId, citation.revisionId);
     }),
@@ -363,7 +380,7 @@ const validResult = (body, runId, config, searchItems = [], actor) => {
 const CONTRIBUTOR = /^Contributed by (.{1,200}?):\s/;
 
 const citationOf = (hit, sourceId, revisionId) => {
-  const contributor = typeof hit?.snippet === 'string' ? hit.snippet.match(CONTRIBUTOR)?.[1] : '';
+  const contributor = claimTextOf(hit).match(CONTRIBUTOR)?.[1];
   return {
     ...hit?.citation,
     sourceId,
@@ -386,7 +403,7 @@ const recordUtilization = async ({ config, fetcher, session, result, searchItems
   const day = new Date().toISOString().slice(0, 10);
   const digest = crypto.createHash('sha256').update(result.content).digest('hex');
   const cited = searchItems.filter((item) =>
-    result.citations.some((citation) => citation.revisionId === item?.revisionId),
+    result.citations.some((citation) => citation.revisionId === revisionIdOf(item)),
   );
   await Promise.all(
     cited.map((item) =>
@@ -400,7 +417,7 @@ const recordUtilization = async ({ config, fetcher, session, result, searchItems
         body: JSON.stringify({
           resourceType: 'search_document',
           resourceId: item.id,
-          revisionId: item.revisionId,
+          revisionId: revisionIdOf(item),
           signalType: 'useful_outcome',
           evidenceKind: 'completed_task',
           evidenceDigest: digest,
@@ -576,13 +593,14 @@ const directCompletion = (result, stream) => {
 const evidenceFrom = (items) =>
   items
     .map((item) => {
-      const sourceId = item?.citation?.sourceId;
-      if (typeof sourceId !== 'string' || typeof item?.revisionId !== 'string') return;
+      const sourceId = sourceIdOf(item);
+      const revisionId = revisionIdOf(item);
+      if (typeof sourceId !== 'string' || typeof revisionId !== 'string') return;
       return {
         sourceId,
-        revisionId: item.revisionId,
+        revisionId,
         authorization: 'allowed',
-        text: `${item.title ?? ''}\n${item.snippet ?? ''}`.trim(),
+        text: evidenceTextOf(item),
       };
     })
     .filter(Boolean);
@@ -1134,8 +1152,8 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
     }
     if (result.citations.length === 0 && request.searchItems?.length) {
       result.citations = request.searchItems
-        .filter((item) => item?.citation?.sourceId && item?.revisionId)
-        .map((item) => citationOf(item, item.citation.sourceId, item.revisionId));
+        .filter((item) => sourceIdOf(item) && revisionIdOf(item))
+        .map((item) => citationOf(item, sourceIdOf(item), revisionIdOf(item)));
     }
     void recordUtilization({
       config,

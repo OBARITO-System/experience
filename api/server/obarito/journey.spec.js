@@ -124,23 +124,21 @@ const network = () => {
     }
     if (url === `${PLATFORM}/v1/search`) {
       state.searches.push({ body, cookie });
-      const words = body.query.split(' or ');
       const items = state.documents
         .filter((document) => document.audience === 'public')
-        .map((document) => {
-          const haystack = `${document.title} ${document.snippet}`.toLowerCase();
-          const score = words.filter((word) => haystack.includes(word)).length / words.length;
-          return {
-            id: document.id,
-            title: document.title,
-            snippet: document.snippet,
-            score,
+        .map((document) => ({
+          id: document.id,
+          title: document.title,
+          localized: { claimValue: document.snippet },
+          score: 0.91,
+          publicationId: 'publication-1',
+          citation: {
+            sourceId: 'source-1',
             revisionId: 'revision-1',
-            publicationId: 'publication-1',
-            citation: { sourceId: 'source-1', revisionId: 'revision-1', label: document.title },
-          };
-        })
-        .filter((item) => item.score > 0);
+            label: document.title,
+            attribution: 'Contributed by Amina',
+          },
+        }));
       return json({ items, nextCursor: null });
     }
     if (url === `${PLATFORM}/v1/internal/utilization`) {
@@ -512,20 +510,26 @@ describe('OBARITO Living Knowledge Network journey', () => {
       ownerId: actors.amina.identityId,
       audience: 'public',
       title: 'The Mirpur community clinic',
-      snippet:
-        'Contributed by Amina: The Mirpur community clinic tests well water for arsenic free of charge on Saturdays.',
+      snippet: 'মিরপুর কমিউনিটি ক্লিনিক প্রতি শনিবার বিনামূল্যে কূপের পানিতে আর্সেনিক পরীক্ষা করে।',
     });
 
     const answered = await ask(server, 'guest', 'Where can I test my well water for arsenic?');
     expect(answered.status).toBe(200);
     expect(state.searches.at(-1).body).toMatchObject({ scope: 'public', languages: [] });
     expect(state.runs.at(-1).input.evidence).toEqual([
-      expect.objectContaining({ sourceId: 'source-1', revisionId: 'revision-1' }),
+      expect.objectContaining({
+        sourceId: 'source-1',
+        revisionId: 'revision-1',
+        text: expect.stringContaining('মিরপুর কমিউনিটি ক্লিনিক'),
+      }),
     ]);
+    expect(state.runs.at(-1).requiresEvidence).toBe(true);
     const result = resultOf(answered);
-    expect(result.content).toContain('arsenic free of charge');
+    expect(result.content).toContain('মিরপুর কমিউনিটি ক্লিনিক');
     expect(result.citations).toEqual([
       expect.objectContaining({
+        sourceId: 'source-1',
+        revisionId: 'revision-1',
         label: 'The Mirpur community clinic',
         publicationId: 'publication-1',
         attribution: 'Contributed by Amina',

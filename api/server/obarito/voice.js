@@ -208,7 +208,15 @@ const createVoiceTokenRouter = ({ config, service, fetcher } = {}) => {
       const result = await voice.create(actor(req), target);
       if (!result.ok) return sendResult(res, result);
       return res.json({ url: result.value.url, token: result.value.token });
-    } catch {
+    } catch (error) {
+      console.error('OBARITO voice provider token failed', {
+        name: typeof error?.name === 'string' ? error.name : 'UnknownError',
+        code: typeof error?.code === 'string' ? error.code : undefined,
+        message:
+          typeof error?.message === 'string'
+            ? error.message.slice(0, 500)
+            : 'No provider exception detail',
+      });
       return res.status(503).json({
         error: { code: 'VOICE_PROVIDER_UNAVAILABLE', type: 'about:blank' },
       });

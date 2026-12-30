@@ -241,6 +241,14 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       conversation.tenantId !== actor.tenantId ||
       conversation.conversationId !== target.conversationId
     ) {
+      console.warn('OBARITO voice conversation ownership mismatch', {
+        actorUser: actor.userId,
+        actorTenant: actor.tenantId,
+        conversationUser: conversation?.user,
+        conversationTenant: conversation?.tenantId,
+        targetConversationId: target.conversationId,
+        conversationId: conversation?.conversationId,
+      });
       return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
     }
     if (
@@ -249,12 +257,27 @@ export function createVoiceService(deps: VoiceServiceDeps): VoiceService {
       generation.tenantId !== actor.tenantId ||
       (generation.conversationId != null && generation.conversationId !== target.conversationId)
     ) {
+      console.warn('OBARITO voice generation ownership mismatch', {
+        actorUser: actor.userId,
+        actorTenant: actor.tenantId,
+        generationUser: generation?.userId,
+        generationTenant: generation?.tenantId,
+        generationConversationId: generation?.conversationId,
+        targetConversationId: target.conversationId,
+      });
       return failure('VOICE_CONVERSATION_FORBIDDEN', 403);
     }
     if (generation.createdAt !== target.generationCreatedAt) {
+      console.warn('OBARITO voice generation timestamp mismatch', {
+        expected: target.generationCreatedAt,
+        actual: generation.createdAt,
+      });
       return failure('VOICE_GENERATION_REPLACED', 409);
     }
     if (!['running', 'requires_action'].includes(generation.status)) {
+      console.warn('OBARITO voice generation status mismatch', {
+        status: generation.status,
+      });
       return failure('VOICE_GENERATION_NOT_ACTIVE', 409);
     }
     return { ok: true, conversation, generation };

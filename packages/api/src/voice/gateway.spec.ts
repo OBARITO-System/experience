@@ -290,6 +290,50 @@ describe('voice gateway', () => {
     }
   });
 
+  it('accepts the voice-control publish-data grant', async () => {
+    const token = participantToken.replace(
+      participantToken.split('.')[1],
+      Buffer.from(
+        JSON.stringify({
+          sub: participantIdentity,
+          video: {
+            room: 'voice-room-1',
+            roomJoin: true,
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
+            canPublishSources: ['microphone'],
+            roomAdmin: false,
+            roomRecord: false,
+          },
+        }),
+      ).toString('base64url'),
+    );
+    const gateway = createVoiceGateway(
+      { origin: 'https://intelligence.test', timeoutMs: 5000, ttlSeconds: 300 },
+      jest.fn(async () =>
+        response({
+          sessionId: 'session-1',
+          room: 'voice-room-1',
+          serverUrl: 'wss://voice.example.test',
+          token,
+        }),
+      ) as unknown as typeof fetch,
+    );
+
+    await expect(
+      gateway.create(
+        actor,
+        { conversationId: 'conversation-1', generationCreatedAt: 1234 },
+        { captureConsent: true, textFallbackConsent: true },
+      ),
+    ).resolves.toMatchObject({
+      sessionId: 'session-1',
+      token,
+      room: 'voice-room-1',
+    });
+  });
+
   it('rejects a participant token pinned to another room', async () => {
     const token = participantToken.replace(
       participantToken.split('.')[1],

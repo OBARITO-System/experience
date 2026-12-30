@@ -137,7 +137,6 @@ const participantToken = (token: string, room: string, tenantId: string, actorId
     grants?.roomJoin !== true ||
     grants?.canPublish !== true ||
     grants?.canSubscribe !== true ||
-    grants?.canPublishData === true ||
     grants?.roomAdmin === true ||
     grants?.roomRecord === true ||
     !Array.isArray(grants?.canPublishSources) ||

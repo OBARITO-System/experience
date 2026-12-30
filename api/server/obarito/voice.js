@@ -218,7 +218,24 @@ const createVoiceTokenRouter = ({ config, service, fetcher } = {}) => {
             : 'No provider exception detail',
       });
       return res.status(503).json({
-        error: { code: 'VOICE_PROVIDER_UNAVAILABLE', type: 'about:blank' },
+        error: {
+          code: 'VOICE_PROVIDER_UNAVAILABLE',
+          type: 'about:blank',
+          detail: {
+            name:
+              typeof error?.name === 'string'
+                ? error.name.slice(0, 128)
+                : 'UnknownError',
+            code:
+              typeof error?.code === 'string'
+                ? error.code.slice(0, 128)
+                : undefined,
+            message:
+              typeof error?.message === 'string'
+                ? error.message.slice(0, 500)
+                : 'No provider exception detail',
+          },
+        },
       });
     }
   });

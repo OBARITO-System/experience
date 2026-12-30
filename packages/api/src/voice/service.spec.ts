@@ -37,7 +37,7 @@ const config = {
   tokenTtl: '5m',
 };
 
-function setup() {
+function setup(generationOverride: typeof generation | null = generation) {
   let stored: IConversationVoiceSession | null = null;
   const store: VoiceStore = {
     read: jest.fn(async (userId, tenantId, conversationId) =>
@@ -94,7 +94,7 @@ function setup() {
         : null,
     ),
     generation: jest.fn(async (conversationId) =>
-      conversationId === target.conversationId ? generation : null,
+      conversationId === target.conversationId ? generationOverride : null,
     ),
     abort,
     mint,
@@ -117,6 +117,30 @@ describe('voice session lifecycle', () => {
     expect(otherTenant).toEqual(otherUser);
     expect(store.create).not.toHaveBeenCalled();
     expect(mint).not.toHaveBeenCalled();
+  });
+
+  it('mints an owned terminal conversation when the active job is already gone', async () => {
+    const { mint, service, store } = setup(null);
+    const created = await service.create(actor, target);
+
+    expect(created).toMatchObject({
+      ok: true,
+      value: { sessionId: 'voice-session-1' },
+    });
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a completed generation to mint a continuation session', async () => {
+    const { mint, service, store } = setup({
+      ...generation,
+      status: 'complete',
+    });
+    const created = await service.create(actor, target);
+
+    expect(created.ok).toBe(true);
+    expect(store.create).toHaveBeenCalledTimes(1);
+    expect(mint).toHaveBeenCalledTimes(1);
   });
 
   it('makes duplicate create idempotent for one generation', async () => {

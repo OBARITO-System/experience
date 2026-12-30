@@ -160,10 +160,19 @@ const failure = (code: VoiceErrorCode, status: number, detail?: string) => ({
   error: { code, status, ...(detail ? { detail } : {}) },
 });
 
-const providerFailure = (error: unknown) =>
-  error instanceof VoiceGatewayRequestError && error.status >= 400 && error.status < 500
-    ? failure('VOICE_PROVIDER_REJECTED', error.status, error.upstreamDetail)
-    : failure('VOICE_PROVIDER_UNAVAILABLE', 503);
+const providerFailure = (error: unknown) => {
+  if (error instanceof VoiceGatewayRequestError && error.status >= 400 && error.status < 500) {
+    return failure('VOICE_PROVIDER_REJECTED', error.status, error.upstreamDetail);
+  }
+  if (error instanceof Error) {
+    return failure(
+      'VOICE_PROVIDER_UNAVAILABLE',
+      503,
+      `${error.name}:${error.message}`.slice(0, 500),
+    );
+  }
+  return failure('VOICE_PROVIDER_UNAVAILABLE', 503, 'Unknown voice provider exception');
+};
 
 const view = (session: IConversationVoiceSession): VoiceSessionView => ({
   schemaVersion: 1,

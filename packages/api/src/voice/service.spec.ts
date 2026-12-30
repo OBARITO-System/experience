@@ -37,7 +37,10 @@ const config = {
   tokenTtl: '5m',
 };
 
-function setup(generationOverride: typeof generation | null = generation) {
+function setup(
+  generationOverride: typeof generation | null = generation,
+  mintOverride?: () => Promise<{ token: string; url: string; roomName: string }>,
+) {
   let stored: IConversationVoiceSession | null = null;
   const store: VoiceStore = {
     read: jest.fn(async (userId, tenantId, conversationId) =>
@@ -78,11 +81,14 @@ function setup(generationOverride: typeof generation | null = generation) {
     }),
   };
   const abort = jest.fn(async () => ({ success: true }));
-  const mint = jest.fn(async () => ({
-    token: 'signed-room-token',
-    url: config.url,
-    roomName: 'lc-voice-room',
-  }));
+  const mint = jest.fn(
+    mintOverride ??
+      (async () => ({
+        token: 'signed-room-token',
+        url: config.url,
+        roomName: 'lc-voice-room',
+      })),
+  );
   const service = createVoiceService({
     config,
     store,
@@ -141,6 +147,22 @@ describe('voice session lifecycle', () => {
     expect(created.ok).toBe(true);
     expect(store.create).toHaveBeenCalledTimes(1);
     expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a bounded provider detail for unknown mint failures', async () => {
+    const { service } = setup(generation, async () => {
+      throw new Error('livekit mint connection refused');
+    });
+    const created = await service.create(actor, target);
+
+    expect(created).toEqual({
+      ok: false,
+      error: {
+        code: 'VOICE_PROVIDER_UNAVAILABLE',
+        status: 503,
+        detail: 'Error:livekit mint connection refused',
+      },
+    });
   });
 
   it('makes duplicate create idempotent for one generation', async () => {

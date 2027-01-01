@@ -240,6 +240,7 @@ const semanticAction = (value: Record<string, unknown>): ObaritoAction | undefin
   } else if (type === 'contribution.propose') {
     capability = 'knowledge.contribution.prepare';
     metadata = {
+      proposalId: value.actionId,
       kind: 'service',
       label: value.title,
       aliases: [],
@@ -248,10 +249,10 @@ const semanticAction = (value: Record<string, unknown>): ObaritoAction | undefin
       value: value.text,
       rights: {
         retrieve: true,
-        redistribute: true,
+        redistribute: false,
         commercialize: false,
         train: false,
-        publicAuthorized: true,
+        publicAuthorized: false,
       },
     };
   } else {

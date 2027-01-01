@@ -170,6 +170,7 @@ describe('OBARITO conversational action policy', () => {
         version: '1',
         pendingApproval: true,
         metadata: {
+          proposalId: 'contribution-action-1',
           kind: 'service',
           label: 'Clinic hours',
           aliases: [],
@@ -178,10 +179,10 @@ describe('OBARITO conversational action policy', () => {
           value: 'Open on Saturdays.',
           rights: {
             retrieve: true,
-            redistribute: true,
+            redistribute: false,
             commercialize: false,
             train: false,
-            publicAuthorized: true,
+            publicAuthorized: false,
           },
         },
       },

@@ -232,6 +232,48 @@ describe('OBARITO Knowledge adapter', () => {
     expect(fetcher.mock.calls[2][1].headers['x-obarito-consumer-type']).toBe('experience');
   });
 
+  it('requires If-Match for withdrawal and preserves reviewer ownership headers', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ id: 'withdrawal-1', state: 'withdrawn' }),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    const missing = await request(app)
+      .post('/api/obarito/knowledge/publications/publication-1/withdraw')
+      .set('x-test-reviewer', 'true')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .send({ reason: 'Verified withdrawn' });
+    expect(missing.status).toBe(412);
+    expect(missing.body).toEqual({ code: 'KNOWLEDGE_VERSION_REQUIRED' });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const submitted = await request(app)
+      .post('/api/obarito/knowledge/publications/publication-1/withdraw')
+      .set('x-test-reviewer', 'true')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .set('If-Match', '"4"')
+      .send({ reason: 'Verified withdrawn' });
+    expect(submitted.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://knowledge.obarito.test/v1/knowledge/publications/publication-1/withdraw',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'idempotency-key': '12345678-1234-1234-1234-123456789012',
+          'if-match': '"4"',
+          'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+          'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+          'x-obarito-consumer-type': 'platform',
+        }),
+      }),
+    );
+  });
+
   it('requires If-Match for correction intake and supports replay-safe idempotency', async () => {
     const fetcher = jest.fn().mockResolvedValue({
       ok: true,

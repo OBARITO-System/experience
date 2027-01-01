@@ -12,6 +12,7 @@ const resourceOptions = [
   ['review', 'com_obarito_review'],
   ['publication', 'com_obarito_publication'],
   ['projection', 'com_obarito_projection'],
+  ['correction', 'com_obarito_correction'],
   ['search', 'com_obarito_search'],
 ] as const;
 
@@ -35,6 +36,7 @@ type Resource =
   | 'review'
   | 'publication'
   | 'projection'
+  | 'correction'
   | 'search';
 
 type ReadResult = {
@@ -50,6 +52,7 @@ const paths: Record<Resource, (id: string) => string> = {
   review: (id) => `/api/obarito/knowledge/reviews/${id}`,
   publication: (id) => `/api/obarito/knowledge/publications/${id}`,
   projection: (id) => `/api/obarito/knowledge/projections/${id}`,
+  correction: (id) => `/api/obarito/knowledge/entities/${id}`,
   search: () => '/api/platform/search',
 };
 
@@ -110,6 +113,8 @@ export default function Knowledge({
   const [note, setNote] = useState('');
   const [audience, setAudience] = useState('private');
   const [reason, setReason] = useState('');
+  const [correctionPredicate, setCorrectionPredicate] = useState('description');
+  const [correctionValue, setCorrectionValue] = useState('');
   const query = useQuery({
     queryKey: ['obarito', 'knowledge', resource, id],
     queryFn: () => read(resource, id),
@@ -129,6 +134,26 @@ export default function Knowledge({
         return mutate(
           `/api/obarito/knowledge/publications/${encodeURIComponent(id)}/withdraw`,
           { reason },
+          query.data?.etag,
+        );
+      }
+      if (resource === 'correction') {
+        return mutate(
+          '/api/obarito/knowledge/intake/text',
+          {
+            entityId: id,
+            language: 'en',
+            predicate: correctionPredicate,
+            value: correctionValue,
+            attribution: 'Contributor correction',
+            rights: {
+              retrieve: true,
+              redistribute: true,
+              commercialize: false,
+              train: false,
+              publicAuthorized: false,
+            },
+          },
           query.data?.etag,
         );
       }
@@ -257,6 +282,34 @@ export default function Knowledge({
                   onClick={() => mutation.mutate()}
                 >
                   {localize('com_obarito_knowledge_submit_review')}
+                </Button>
+              </div>
+            )}
+            {query.data && resource === 'correction' && (
+              <div className="border-border-medium space-y-3 rounded-md border p-3">
+                <label className="space-y-1 text-sm">
+                  <span>{localize('com_obarito_knowledge_predicate')}</span>
+                  <Input
+                    value={correctionPredicate}
+                    onChange={(event) => setCorrectionPredicate(event.target.value)}
+                  />
+                </label>
+                <Textarea
+                  aria-label={localize('com_obarito_knowledge_correction')}
+                  value={correctionValue}
+                  onChange={(event) => setCorrectionValue(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  disabled={
+                    !query.data.etag ||
+                    !correctionPredicate.trim() ||
+                    !correctionValue.trim() ||
+                    mutation.isLoading
+                  }
+                  onClick={() => mutation.mutate()}
+                >
+                  {localize('com_obarito_knowledge_submit_correction')}
                 </Button>
               </div>
             )}

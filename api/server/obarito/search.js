@@ -453,8 +453,26 @@ const searchService = async ({
   throw failure('SEARCH_PROJECTION_NOT_READY');
 };
 
+const lexicalService = async ({ query, config, fetcher, timeoutMs = config.knowledge.discoveryTimeoutMs ?? config.knowledge.timeoutMs }) => {
+  const url = new URL('/v1/public/knowledge/search', config.knowledge.origin);
+  url.searchParams.set('q', query.query);
+  url.searchParams.set('limit', String(Math.min(Math.max(query.limit ?? 10, 1), 50)));
+  for (const language of (query.languages ?? []).slice(0, 20)) {
+    url.searchParams.append('language', language);
+  }
+  const found = await call({
+    fetcher,
+    url: url.href,
+    headers: { accept: JSON_TYPE },
+    timeoutMs,
+  });
+  if (!Array.isArray(found.body?.items)) throw failure('INVALID_KNOWLEDGE_SEARCH_RESPONSE');
+  return found.body.items;
+};
+
 module.exports = {
   correctService,
+  lexicalService,
   parseCommand,
   publishService,
   registerService,

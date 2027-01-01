@@ -21,6 +21,7 @@ const {
 } = require('./operations');
 const {
   correctService,
+  lexicalService,
   parseCommand,
   registerService,
   reviewService,
@@ -917,7 +918,20 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           request.searchItems = searchItems;
           request.evidence = evidenceFrom(searchItems);
         } catch {
-          request.evidence = [];
+          try {
+            const found = await lexicalService({
+              query,
+              config,
+              fetcher,
+              timeoutMs: config.knowledge.discoveryTimeoutMs,
+            });
+            const searchItems = relevant(found);
+            request.searchItems = searchItems;
+            request.evidence = evidenceFrom(searchItems);
+          } catch {
+            request.searchItems = [];
+            request.evidence = [];
+          }
         }
       }
       if (session) {

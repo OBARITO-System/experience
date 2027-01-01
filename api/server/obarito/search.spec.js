@@ -1,5 +1,6 @@
 const {
   parseCommand,
+  lexicalService,
   registerService,
   correctService,
   reviewService,
@@ -313,5 +314,33 @@ describe('OBARITO Search Intelligence commands', () => {
     });
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(items[0].publicationId).toBe('publication-2');
+  });
+
+  it('uses bounded direct Knowledge lexical retrieval when Platform search is unavailable', async () => {
+    const fetcher = jest.fn().mockResolvedValue(
+      response({
+        items: [{ id: 'lexical-1', publicationId: 'publication-1', title: 'Cobalt' }],
+        nextCursor: null,
+      }),
+    );
+    const items = await lexicalService({
+      query: {
+        query: 'cobalt',
+        scope: 'public',
+        languages: ['en'],
+        limit: 500,
+        cursor: null,
+        filters: {},
+      },
+      config,
+      fetcher,
+    });
+    expect(items).toEqual([
+      expect.objectContaining({ id: 'lexical-1', publicationId: 'publication-1' }),
+    ]);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://knowledge.obarito.test/v1/public/knowledge/search?q=cobalt&limit=50&language=en',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 });

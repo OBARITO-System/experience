@@ -1,5 +1,6 @@
 const express = require('express');
 const cookies = require('cookie');
+const { rateLimit } = require('express-rate-limit');
 const { requireJwtAuth } = require('~/server/middleware');
 const requireSameOrigin = require('~/server/middleware/requireSameOrigin');
 const { requireAccount } = require('./auth');
@@ -24,6 +25,16 @@ const uuid7 = (value) =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const CODE = /^[a-z][a-z0-9_.-]{0,127}$/i;
+const LIMIT = /^(?:[1-9]|[1-4][0-9]|50)$/;
+const CURSOR = /^[A-Za-z0-9._:-]{1,128}$/;
+
+const publicLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ code: 'KNOWLEDGE_RATE_LIMITED' }),
+});
 
 const renderPath = (template, params) =>
   template.replace(/:([a-z]+)/g, (_match, key) => encodeURIComponent(params[key]));
@@ -67,35 +78,180 @@ const readResponse = async (upstream, res) => {
   return res.status(upstream.status).json(body);
 };
 
-const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
-  if (!config) throw new Error('OBARITO Knowledge adapter requires config');
-  const router = express.Router();
+const publicQuery = (req) => {
+  const source = req.method === 'POST' ? (req.body ?? {}) : req.query;
+  const query = typeof source.q === 'string'
+    ? source.q.trim()
+    : typeof source.query === 'string'
+      ? source.query.trim()
+      : '';
+  if (!query || query.length > 500) return;
+  if (source.limit != null && !LIMIT.test(String(source.limit))) return;
+  if (source.cursor != null && (!CURSOR.test(String(source.cursor)) || String(source.cursor).length > 128)) {
+    return;
+  }
+  if (source.language != null && (
+    typeof source.language !== 'string' ||
+    !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(source.language)
+  )) return;
+  if (source.languages != null && (
+    !Array.isArray(source.languages) ||
+    source.languages.length > 20 ||
+    source.languages.some((language) =>
+      typeof language !== 'string' ||
+      !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(language)
+    )
+  )) return;
+  return source;
+};
 
-  router.get('/v1/public/knowledge/search', async (req, res) => {
-    const url = new URL('/v1/public/knowledge/search', config.knowledge.origin);
-    const query = req.url.indexOf('?');
-    if (query >= 0) url.search = req.url.slice(query);
+const publicProxy = ({ config, fetcher, upstreamPath, requireQuery = false }) =>
+  async (req, res) => {
+    const source = req.method === 'POST' ? (req.body ?? {}) : req.query;
+    if (requireQuery && !publicQuery(req)) {
+      return res.status(400).json({ code: 'INVALID_PUBLIC_SEARCH_REQUEST' });
+    }
+    const url = new URL(upstreamPath, config.knowledge.origin);
+    if (req.method === 'GET') {
+      for (const [key, value] of Object.entries(req.query)) {
+        if (key.length <= 32 && typeof value === 'string' && value.length <= 512) {
+          url.searchParams.set(key, value);
+        }
+      }
+    }
     const cookie = safeCookie(req);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), config.knowledge.timeoutMs);
+    const timeout = setTimeout(() => controller.abort(), config.knowledge.discoveryTimeoutMs ?? config.knowledge.timeoutMs);
     let upstream;
     try {
       upstream = await fetcher(url.href, {
+        method: req.method,
         headers: {
           accept: JSON_TYPE,
           ...(cookie ? { cookie } : {}),
+          ...(req.method === 'POST' ? { 'content-type': JSON_TYPE } : {}),
         },
+        ...(req.method === 'POST' ? { body: JSON.stringify(source) } : {}),
         redirect: 'error',
         signal: controller.signal,
       });
-    } catch {
+    } catch (error) {
+      if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+        return res.status(504).json({ code: 'KNOWLEDGE_TIMEOUT' });
+      }
       return res.status(503).json({ code: 'KNOWLEDGE_UNAVAILABLE' });
     } finally {
       clearTimeout(timeout);
     }
-
     return readResponse(upstream, res);
+  };
+
+const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
+  if (!config) throw new Error('OBARITO Knowledge adapter requires config');
+  const router = express.Router();
+
+  const publicSearch = publicProxy({
+    config,
+    fetcher,
+    upstreamPath: '/v1/public/knowledge/search',
+    requireQuery: true,
   });
+  router.get('/v1/public/knowledge/search', publicLimiter, publicSearch);
+  router.post('/v1/public/knowledge/search', express.json({ limit: '64kb' }), publicLimiter, publicSearch);
+  router.get(
+    ['/v1/public/search', '/v1/search/public'],
+    publicLimiter,
+    publicSearch,
+  );
+  router.post(
+    ['/v1/public/search', '/v1/search/public'],
+    express.json({ limit: '64kb' }),
+    publicLimiter,
+    publicSearch,
+  );
+  router.get(
+    ['/v1/public/suggestions', '/v1/public/knowledge/suggestions'],
+    publicLimiter,
+    publicProxy({ config, fetcher, upstreamPath: '/v1/public/knowledge/suggestions', requireQuery: true }),
+  );
+  router.post(
+    ['/v1/public/suggestions', '/v1/public/knowledge/suggestions'],
+    express.json({ limit: '64kb' }),
+    publicLimiter,
+    publicProxy({ config, fetcher, upstreamPath: '/v1/public/knowledge/suggestions', requireQuery: true }),
+  );
+  router.get('/v1/public/entities/:id', publicLimiter, (req, res) => {
+    if (!id(req.params.id)) return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
+    const url = `/v1/public/knowledge/entities/${encodeURIComponent(req.params.id)}`;
+    publicProxy({ config, fetcher, upstreamPath: url })(req, res);
+  });
+  router.post(
+    ['/v1/public/entities/compare', '/v1/public/knowledge/entities/compare'],
+    express.json({ limit: '64kb' }),
+    publicLimiter,
+    (req, res) => {
+      const ids = req.body?.entityIds ?? req.body?.ids;
+      if (
+        !Array.isArray(ids) ||
+        ids.length < 2 ||
+        ids.length > 20 ||
+        ids.some((value) => !id(value))
+      ) {
+        return res.status(400).json({ code: 'INVALID_ENTITY_COMPARISON_REQUEST' });
+      }
+      publicProxy({
+        config,
+        fetcher,
+        upstreamPath: '/v1/public/knowledge/entities/compare',
+      })(req, res);
+    },
+  );
+  router.get(
+    ['/v1/public/sources/:id', '/v1/public/knowledge/sources/:id'],
+    publicLimiter,
+    (req, res) => {
+      if (!id(req.params.id)) return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
+      publicProxy({
+        config,
+        fetcher,
+        upstreamPath: `/v1/public/knowledge/sources/${encodeURIComponent(req.params.id)}`,
+      })(req, res);
+    },
+  );
+  router.get(
+    ['/v1/public/evidence/:id', '/v1/public/knowledge/evidence/:id'],
+    publicLimiter,
+    (req, res) => {
+      if (!id(req.params.id)) return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
+      publicProxy({
+        config,
+        fetcher,
+        upstreamPath: `/v1/public/knowledge/evidence/${encodeURIComponent(req.params.id)}`,
+      })(req, res);
+    },
+  );
+  router.get(
+    ['/v1/public/projections/:id', '/v1/public/knowledge/projections/:id'],
+    publicLimiter,
+    (req, res) => {
+      if (!id(req.params.id)) return res.status(400).json({ code: 'INVALID_KNOWLEDGE_ID' });
+      publicProxy({
+        config,
+        fetcher,
+        upstreamPath: `/v1/public/knowledge/projections/${encodeURIComponent(req.params.id)}`,
+      })(req, res);
+    },
+  );
+  router.get(
+    ['/v1/public/geographic/search', '/v1/public/knowledge/geographic/search'],
+    publicLimiter,
+    publicProxy({
+      config,
+      fetcher,
+      upstreamPath: '/v1/public/knowledge/geographic/search',
+      requireQuery: true,
+    }),
+  );
 
   const read = (route, target) => {
     router.get(route, requireJwtAuth, requireAccount, async (req, res) => {

@@ -92,6 +92,39 @@ describe('OBARITO Knowledge adapter', () => {
     expect(fetcher.mock.calls[0][1].headers).toEqual({ accept: 'application/json' });
   });
 
+  it('rejects malformed and oversized public discovery requests', async () => {
+    const fetcher = jest.fn();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    for (const response of [
+      await request(app).get('/api/obarito/knowledge/v1/public/search?q='),
+      await request(app).get('/api/obarito/knowledge/v1/public/search?q=x&limit=51'),
+      await request(app).get(
+        `/api/obarito/knowledge/v1/public/search?q=${'x'.repeat(501)}`,
+      ),
+      await request(app).get(
+        '/api/obarito/knowledge/v1/public/search?q=cobalt&cursor=bad!cursor',
+      ),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({ code: 'INVALID_PUBLIC_SEARCH_REQUEST' });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('returns a public timeout code and no fabricated result', async () => {
+    const fetcher = jest.fn().mockRejectedValue(Object.assign(new Error('abort'), { name: 'AbortError' }));
+    const app = express();
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const response = await request(app).get(
+      '/api/obarito/knowledge/v1/public/search?q=cobalt&limit=5',
+    );
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({ code: 'KNOWLEDGE_TIMEOUT' });
+  });
+
   it('denies guest access to private contributor routes', async () => {
     const fetcher = jest.fn();
     const app = express();

@@ -292,6 +292,34 @@ describe('OBARITO Platform adapter', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('denies guest utilization history and preserves account-only upstream access', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({ items: [], total: 0 }),
+    });
+    const guest = await request(createApp(fetcher))
+      .get('/api/platform/contributor/utilization')
+      .set('Cookie', 'obarito_session=guest')
+      .set('x-test-kind', 'guest');
+    expect(guest.status).toBe(401);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    await request(createApp(fetcher))
+      .get('/api/platform/contributor/utilization')
+      .set('Cookie', 'obarito_session=account')
+      .expect(200);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://platform.obarito.test/v1/contributor/utilization',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          cookie: 'obarito_session=account',
+        }),
+      }),
+    );
+  });
+
   it('allows guest Search only in public scope', async () => {
     const fetcher = jest.fn().mockResolvedValue({
       ok: true,

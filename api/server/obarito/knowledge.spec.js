@@ -315,6 +315,68 @@ describe('OBARITO Knowledge adapter', () => {
     );
   });
 
+  it('forwards bounded private file intake without rewriting multipart bytes', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      headers: { get: () => null },
+      json: async () => ({ id: 'file-source-1', state: 'pending' }),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const boundary = 'obarito-private-file';
+    const payload = Buffer.from(
+      `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="metadata"\r\n\r\n' +
+        '{"entityId":"entity-1"}\r\n' +
+        `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="file"; filename="evidence.txt"\r\n' +
+        'Content-Type: text/plain\r\n\r\n' +
+        'private evidence\r\n' +
+        `--${boundary}--\r\n`,
+    );
+
+    const response = await request(app)
+      .post('/api/obarito/knowledge/intake/files')
+      .set('Content-Type', `multipart/form-data; boundary=${boundary}`)
+      .set('Idempotency-Key', 'private-file-knowledge-0001')
+      .set('If-Match', '"7"')
+      .send(payload);
+
+    expect(response.status).toBe(201);
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://knowledge.obarito.test/v1/knowledge/intake/files',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'idempotency-key': 'private-file-knowledge-0001',
+          'if-match': '"7"',
+          'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+          'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+        }),
+        body: payload,
+      }),
+    );
+  });
+
+  it('rejects file intake before Knowledge unless multipart is explicit', async () => {
+    const fetcher = jest.fn();
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+    const response = await request(app)
+      .post('/api/obarito/knowledge/intake/files')
+      .set('Idempotency-Key', 'private-file-knowledge-0002')
+      .set('If-Match', '"7"')
+      .send({ entityId: 'entity-1' });
+
+    expect(response.status).toBe(415);
+    expect(response.body).toEqual({ code: 'KNOWLEDGE_FILE_MULTIPART_REQUIRED' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('rejects missing or conflicting actor identity before Knowledge', async () => {
     const fetcher = jest.fn();
     const app = express();

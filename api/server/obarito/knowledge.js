@@ -299,9 +299,17 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   const mutation = (
     route,
     target,
-    { versioned = false, contributor = false, reviewer = false } = {},
+    {
+      versioned = false,
+      contributor = false,
+      reviewer = false,
+      multipart = false,
+    } = {},
   ) => {
-    router.post(route, requireJwtAuth, requireAccount, requireSameOrigin, async (req, res) => {
+    const parser = multipart
+      ? [express.raw({ type: 'multipart/form-data', limit: '10mb' })]
+      : [];
+    router.post(route, ...parser, requireJwtAuth, requireAccount, requireSameOrigin, async (req, res) => {
       if (reviewer && !req.obaritoActor?.scopes?.includes('knowledge:review')) {
         return res.status(403).json({ code: 'KNOWLEDGE_REVIEW_FORBIDDEN' });
       }
@@ -321,6 +329,14 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
       }
       if (versioned && (!ifMatch || !/^"\d+"$/.test(ifMatch))) {
         return res.status(412).json({ code: 'KNOWLEDGE_VERSION_REQUIRED' });
+      }
+      const contentType = req.get('content-type') ?? '';
+      if (
+        multipart &&
+        (!Buffer.isBuffer(req.body) ||
+          !/^multipart\/form-data;\s*boundary=/i.test(contentType))
+      ) {
+        return res.status(415).json({ code: 'KNOWLEDGE_FILE_MULTIPART_REQUIRED' });
       }
       let auth;
       try {
@@ -345,12 +361,12 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
             method: 'POST',
             headers: {
               accept: JSON_TYPE,
-              'content-type': JSON_TYPE,
+              'content-type': multipart ? contentType : JSON_TYPE,
               ...auth,
               'idempotency-key': key,
               ...(ifMatch ? { 'if-match': ifMatch } : {}),
             },
-            body: JSON.stringify(req.body),
+            body: multipart ? req.body : JSON.stringify(req.body),
             redirect: 'error',
             signal: controller.signal,
           },
@@ -369,6 +385,11 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   mutation('/contributions/prepare', '/contributions/prepare', { contributor: true });
   mutation('/contributions/:id/consent', '/contributions/:id/consent', { contributor: true });
   mutation('/intake/text', '/intake/text', { versioned: true, contributor: true });
+  mutation('/intake/files', '/intake/files', {
+    versioned: true,
+    contributor: true,
+    multipart: true,
+  });
   mutation('/revisions/:id/reviews', '/revisions/:id/reviews', {
     versioned: true,
     reviewer: true,

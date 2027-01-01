@@ -368,7 +368,7 @@ const createKnowledgeRouter = ({ config, fetcher = fetch } = {}) => {
   mutation('/contributions', '/contributions', { contributor: true });
   mutation('/contributions/prepare', '/contributions/prepare', { contributor: true });
   mutation('/contributions/:id/consent', '/contributions/:id/consent', { contributor: true });
-  mutation('/intake/text', '/intake/text', { contributor: true });
+  mutation('/intake/text', '/intake/text', { versioned: true, contributor: true });
   mutation('/revisions/:id/reviews', '/revisions/:id/reviews', {
     versioned: true,
     reviewer: true,

@@ -232,6 +232,47 @@ describe('OBARITO Knowledge adapter', () => {
     expect(fetcher.mock.calls[2][1].headers['x-obarito-consumer-type']).toBe('experience');
   });
 
+  it('requires If-Match for correction intake and supports replay-safe idempotency', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      headers: { get: (name) => (name === 'etag' ? '"9"' : null) },
+      json: async () => ({ id: 'correction-1', revisionId: 'revision-9', state: 'pending' }),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/obarito/knowledge', createKnowledgeRouter({ config, fetcher }));
+
+    const missing = await request(app)
+      .post('/api/obarito/knowledge/intake/text')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .send({ entityId: 'entity-1', value: 'corrected' });
+    expect(missing.status).toBe(412);
+    expect(missing.body).toEqual({ code: 'KNOWLEDGE_VERSION_REQUIRED' });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const submitted = await request(app)
+      .post('/api/obarito/knowledge/intake/text')
+      .set('Idempotency-Key', '12345678-1234-1234-1234-123456789012')
+      .set('If-Match', '"8"')
+      .send({ entityId: 'entity-1', value: 'corrected' });
+    expect(submitted.status).toBe(201);
+    expect(submitted.headers.etag).toBe('"9"');
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://knowledge.obarito.test/v1/knowledge/intake/text',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'idempotency-key': '12345678-1234-1234-1234-123456789012',
+          'if-match': '"8"',
+          'x-identity-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+          'x-tenant-id': '019b2a3c-4d5e-7f60-8a1b-000000000001',
+          'x-obarito-contributor-id': '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6a7b',
+        }),
+      }),
+    );
+  });
+
   it('rejects missing or conflicting actor identity before Knowledge', async () => {
     const fetcher = jest.fn();
     const app = express();

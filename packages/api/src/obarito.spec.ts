@@ -327,4 +327,39 @@ describe('OBARITO conversational action policy', () => {
       }),
     ).toBeUndefined();
   });
+
+  it('rejects blank semantic proposals and mutation reasons', () => {
+    expect(
+      validateObaritoActions(
+        [
+          {
+            schemaVersion: '1.0.0',
+            type: 'task.propose',
+            actionId: 'blank-task-action',
+            resourceRoot: '/api/platform/tasks',
+            title: ' ',
+            text: 'Visible proposal',
+            citations: [],
+          },
+        ],
+        policy,
+      ),
+    ).toBeUndefined();
+    for (const operation of [
+      'memory.correct',
+      'contribution.review',
+      'contribution.withdraw',
+    ]) {
+      expect(
+        validatePersonalAction({
+          operationId: id,
+          operation,
+          arguments: {
+            ...argumentsByOperation[operation],
+            reason: ' ',
+          },
+        }),
+      ).toBeUndefined();
+    }
+  });
 });

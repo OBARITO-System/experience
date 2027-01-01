@@ -154,8 +154,8 @@ const semanticAction = (value: Record<string, unknown>): ObaritoAction | undefin
     !Object.prototype.hasOwnProperty.call(roots, type) ||
     !bounded(value.actionId, 1, 256) ||
     value.resourceRoot !== roots[type] ||
-    !bounded(value.title, 1, 256) ||
-    !bounded(value.text, 1, 16_000) ||
+    !nonblank(value.title, 1, 256) ||
+    !nonblank(value.text, 1, 16_000) ||
     !Array.isArray(value.citations) ||
     value.citations.length > 128 ||
     !value.citations.every(citation)
@@ -341,6 +341,8 @@ const objectKeys = (value: Record<string, unknown>, keys: readonly string[]): bo
 const uuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 const bounded = (value: unknown, min: number, max: number): value is string =>
   typeof value === 'string' && value.length >= min && value.length <= max;
+const nonblank = (value: unknown, min: number, max: number): value is string =>
+  bounded(value, min, max) && value.trim().length > 0;
 const trimmed = (value: unknown, max: number): value is string =>
   bounded(value, 1, max) && value === value.trim();
 const integer = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number =>
@@ -431,7 +433,7 @@ function validArguments(operation: string, args: Record<string, unknown>): boole
         integer(args.expectedVersion, 1) &&
         optionalOr(args.kind, (value) => typeof value === 'string' && MEMORY_KINDS.has(value)) &&
         optionalOr(args.content, (value) => bounded(value, 1, 200_000)) &&
-        bounded(args.reason, 1, 1_000) &&
+        nonblank(args.reason, 1, 1_000) &&
         (args.kind !== undefined || args.content !== undefined)
       );
     case 'memory.revoke':
@@ -540,7 +542,7 @@ function validArguments(operation: string, args: Record<string, unknown>): boole
           (value) => Array.isArray(value) && value.length <= 100 && value.every(uuid),
         ) &&
         optionalOr(args.rights, record) &&
-        bounded(args.reason, 1, 1_000) &&
+        nonblank(args.reason, 1, 1_000) &&
         [args.title, args.content, args.sourceIds, args.rights].some((value) => value !== undefined)
       );
     case 'contribution.withdraw':
@@ -548,7 +550,7 @@ function validArguments(operation: string, args: Record<string, unknown>): boole
         objectKeys(args, ['contributionId', 'expectedVersion', 'reason']) &&
         uuid(args.contributionId) &&
         integer(args.expectedVersion, 1) &&
-        bounded(args.reason, 1, 1_000)
+        nonblank(args.reason, 1, 1_000)
       );
     default:
       return false;

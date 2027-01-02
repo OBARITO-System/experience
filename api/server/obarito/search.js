@@ -253,7 +253,7 @@ const registerService = async ({ command, actor, config, fetcher }) => {
     headers: knowledgeHeaders({ config, actor, contributor: true }),
     timeoutMs: config.knowledge.timeoutMs,
   });
-  return reviewResult(submitted.body, undefined, entity.body);
+  return reviewResult(submitted.body.contribution ?? submitted.body, undefined, entity.body);
 };
 
 const correctService = async ({ command, actor, config, fetcher }) => {
@@ -285,7 +285,7 @@ const correctService = async ({ command, actor, config, fetcher }) => {
     headers: knowledgeHeaders({ config, actor, contributor: true }),
     timeoutMs: config.knowledge.timeoutMs,
   });
-  return reviewResult(submitted.body, payload.query, entity.body);
+  return reviewResult(submitted.body.contribution ?? submitted.body, payload.query, entity.body);
 };
 
 const reviewService = async ({ command, actor, config, fetcher }) => {

@@ -247,6 +247,22 @@ describe('OBARITO conversational action policy', () => {
     },
   );
 
+  it('preserves the approval-gated Knowledge review action and metadata', () => {
+    const action = {
+      capability: 'knowledge.review',
+      version: '1' as const,
+      pendingApproval: true,
+      metadata: {
+        revisionId: 'revision-1',
+        ifMatch: '"1"',
+        entityId: '123e4567-e89b-12d3-a456-426614174000',
+        entityVersion: 7,
+      },
+    };
+    expect(validateObaritoActions([action], policy)).toEqual([action]);
+    expect(validateObaritoActions([action], { ...policy, account: false })).toBeUndefined();
+  });
+
   it('accepts bounded, scoped, approval-gated contribution actions', () => {
     const action = {
       capability: 'knowledge.contribution.prepare',

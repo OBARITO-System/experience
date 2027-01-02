@@ -68,10 +68,13 @@ describe('OBARITO Search Intelligence commands', () => {
       .mockResolvedValueOnce(response({ id: 'entity-1' }, { etag: '"7"' }))
       .mockResolvedValueOnce(
         response({
-          id: 'contribution-1',
-          entityId: 'entity-1',
-          revisionId: 'revision-1',
-          state: 'pending',
+          source: { id: 'source-1', entityId: 'entity-1' },
+          contribution: {
+            id: 'contribution-1',
+            entityId: 'entity-1',
+            revisionId: 'revision-1',
+            state: 'pending',
+          },
         }),
       )
       .mockResolvedValueOnce(response({ id: 'entity-1', version: 7 }));
@@ -134,10 +137,16 @@ describe('OBARITO Search Intelligence commands', () => {
       .fn()
       .mockResolvedValueOnce(
         response({
-          id: 'correction-1',
-          entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
-          revisionId: 'revision-2',
-          state: 'pending',
+          source: {
+            id: 'source-2',
+            entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+          },
+          contribution: {
+            id: 'correction-1',
+            entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+            revisionId: 'revision-2',
+            state: 'pending',
+          },
         }),
       )
       .mockResolvedValueOnce(response({ id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde', version: 9 }));

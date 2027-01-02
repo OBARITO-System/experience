@@ -39,6 +39,7 @@ const ACTIONS = new Set([
   'knowledge.contribution.prepare',
   'knowledge.contribution.consent',
   'knowledge.contribution.review',
+  'knowledge.review',
   'knowledge.contribution.withdraw',
   'memory.list',
   'memory.save',

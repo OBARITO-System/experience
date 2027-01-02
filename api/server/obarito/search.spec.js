@@ -6,6 +6,8 @@ const {
   reviewService,
   searchService,
 } = require('./search');
+const fs = require('node:fs');
+const path = require('node:path');
 const { knowledgeHeaders } = require('./knowledgeAuth');
 
 const actor = {
@@ -41,6 +43,14 @@ const response = (body, headers = {}) => ({
 });
 
 describe('OBARITO Search Intelligence commands', () => {
+  it('keeps review rediscovery scoped from the validated command audience', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'inference.js'), 'utf8');
+    expect(source).toContain(
+      "scope: command.payload.audience === 'public' ? 'public' : 'tenant'",
+    );
+    expect(source).not.toContain("scope: payload.audience");
+  });
+
   it('parses only explicit service commands with strict JSON payloads', () => {
     const payload = {
       kind: 'service',

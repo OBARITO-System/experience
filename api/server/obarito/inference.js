@@ -394,6 +394,10 @@ const citationOf = (hit, sourceId, revisionId) => {
     sourceId,
     revisionId,
     ...(publicationIdOf(hit) ? { publicationId: publicationIdOf(hit) } : {}),
+    ...(Number.isSafeInteger(hit?.citation?.entityVersion) &&
+    hit.citation.entityVersion > 0
+      ? { entityVersion: hit.citation.entityVersion }
+      : {}),
     ...(hit?.observedAt ? { observedAt: hit.observedAt } : {}),
     ...(hit?.verificationStatus ? { verificationStatus: hit.verificationStatus } : {}),
     ...(hit?.qualityStatus ? { qualityStatus: hit.qualityStatus } : {}),
@@ -1033,7 +1037,20 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           session: sessionValue(req),
           expectedPublicationId: reviewed.publication?.publication?.id,
         });
-        request.searchItems = searchItems;
+        const entityVersion =
+          reviewed.publication?.entity?.version ??
+          reviewed.publication?.publication?.entity?.version;
+        request.searchItems =
+          Number.isSafeInteger(entityVersion) && entityVersion > 0
+            ? searchItems.map((item) =>
+                publicationIdOf(item) === reviewed.publication?.publication?.id
+                  ? {
+                      ...item,
+                      citation: { ...item.citation, entityVersion },
+                    }
+                  : item,
+              )
+            : searchItems;
         request.evidence = evidenceFrom(searchItems);
         if (request.evidence.length === 0) {
           return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');

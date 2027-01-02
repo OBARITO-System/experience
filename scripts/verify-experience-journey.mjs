@@ -189,7 +189,9 @@ try {
         citation.entityId &&
         citation.publicationId &&
         citation.observedAt &&
-        citation.qualityStatus,
+        citation.qualityStatus &&
+        Number.isSafeInteger(citation.entityVersion) &&
+        citation.entityVersion > 0,
     )
   ) {
     throw new Error('Discovery result is missing canonical typed evidence');
@@ -212,8 +214,8 @@ try {
 
   const corrected = await command('correct', {
     ...correctionInput,
-    entityId: registerAction.metadata.entityId,
-    entityVersion: registerAction.metadata.entityVersion,
+    entityId: discovered.citations[0].entityId,
+    entityVersion: discovered.citations[0].entityVersion,
   });
   const correctionAction = corrected.actions?.find(
     (action) => action.capability === 'knowledge.review',

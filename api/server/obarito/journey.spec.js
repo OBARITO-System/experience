@@ -133,6 +133,7 @@ const network = () => {
             audience: 'public',
           },
           revision: { id: 'revision-1' },
+          entity: { id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde', version: 9 },
           sources: [{ id: SOURCE_ID }],
           claim: { sourceIds: [SOURCE_ID] },
         });

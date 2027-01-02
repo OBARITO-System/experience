@@ -51,6 +51,19 @@ describe('OBARITO Search Intelligence commands', () => {
     expect(source).not.toContain("scope: payload.audience");
   });
 
+  it('preserves the projection entity version on only the exact matched citation', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'inference.js'), 'utf8');
+    expect(source).toContain('reviewed.publication?.entity?.version');
+    expect(source).toContain('citation: { ...item.citation, entityVersion }');
+    expect(source).toContain('entityVersion: hit.citation.entityVersion');
+
+    const script = fs.readFileSync(
+      path.join(__dirname, '../../../scripts/verify-experience-journey.mjs'),
+      'utf8',
+    );
+    expect(script).toContain('entityVersion: discovered.citations[0].entityVersion');
+  });
+
   it('parses only explicit service commands with strict JSON payloads', () => {
     const payload = {
       kind: 'service',

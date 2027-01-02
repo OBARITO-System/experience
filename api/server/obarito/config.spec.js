@@ -20,6 +20,23 @@ const env = {
 };
 
 describe('OBARITO config', () => {
+  it('uses a bounded 10-second projection retry default', () => {
+    const config = getExperienceConfig({
+      ...env,
+      OBARITO_KNOWLEDGE_CONTRIBUTOR_TOKEN: 'knowledge-service-token-0123456789',
+    });
+    expect(config.knowledge.searchProjectionRetries).toBe(20);
+    expect(config.knowledge.searchProjectionDelayMs).toBe(500);
+
+    expect(() =>
+      getExperienceConfig({
+        ...env,
+        OBARITO_KNOWLEDGE_CONTRIBUTOR_TOKEN: 'knowledge-service-token-0123456789',
+        OBARITO_SEARCH_PROJECTION_RETRIES: '31',
+      }),
+    ).toThrow();
+  });
+
   it('keeps upstream behavior when disabled', () => {
     expect(getExperienceConfig({})).toBeUndefined();
   });

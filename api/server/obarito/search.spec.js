@@ -114,6 +114,19 @@ describe('OBARITO Search Intelligence commands', () => {
         entityVersion: 7,
       },
     });
+    expect(fetcher).toHaveBeenNthCalledWith(
+      3,
+      'https://knowledge.obarito.test/v1/knowledge/entities/entity-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'x-obarito-consumer-type': 'experience',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
+        }),
+      }),
+    );
   });
 
   it('reuses the exact entity and version for correction', async () => {
@@ -148,6 +161,19 @@ describe('OBARITO Search Intelligence commands', () => {
       expect.objectContaining({
         headers: expect.objectContaining({
           'if-match': '"8"',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
+        }),
+      }),
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      'https://knowledge.obarito.test/v1/knowledge/entities/018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'x-obarito-consumer-type': 'experience',
           'x-obarito-contributor-id': actor.identityId,
           'x-identity-id': actor.identityId,
           'x-tenant-id': actor.tenantId,
@@ -193,6 +219,18 @@ describe('OBARITO Search Intelligence commands', () => {
       'x-identity-id': actor.identityId,
       'x-tenant-id': actor.tenantId,
     });
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      'https://knowledge.obarito.test/v1/knowledge/projections/publication-1',
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'x-obarito-consumer-type': 'platform',
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
+        }),
+      }),
+    );
   });
 
   it('rejects review without an explicit reviewer scope', async () => {

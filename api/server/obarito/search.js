@@ -250,6 +250,7 @@ const registerService = async ({ command, actor, config, fetcher }) => {
   const entity = await call({
     fetcher,
     url: knowledgeUrl(config, `/entities/${encodeURIComponent(created.body.id)}`),
+    headers: knowledgeHeaders({ config, actor, contributor: true }),
     timeoutMs: config.knowledge.timeoutMs,
   });
   return reviewResult(submitted.body, undefined, entity.body);
@@ -281,6 +282,7 @@ const correctService = async ({ command, actor, config, fetcher }) => {
   const entity = await call({
     fetcher,
     url: knowledgeUrl(config, `/entities/${encodeURIComponent(payload.entityId)}`),
+    headers: knowledgeHeaders({ config, actor, contributor: true }),
     timeoutMs: config.knowledge.timeoutMs,
   });
   return reviewResult(submitted.body, payload.query, entity.body);
@@ -328,6 +330,7 @@ const reviewService = async ({ command, actor, config, fetcher }) => {
   const projection = await call({
     fetcher,
     url: knowledgeUrl(config, `/projections/${encodeURIComponent(publicationId)}`),
+    headers: knowledgeHeaders({ config, actor, reviewer: true }),
     timeoutMs: config.knowledge.timeoutMs,
   });
   return { payload: payload.query, publication: projection.body };

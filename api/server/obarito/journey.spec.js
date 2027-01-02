@@ -50,7 +50,7 @@ const actors = {
     tenantId: '019b2a3c-4d5e-7f60-8a1b-000000000001',
     displayName: 'Amina',
     kind: 'password',
-    scopes: ['inference:answer'],
+    scopes: ['inference:answer', 'knowledge:review'],
   },
   guest: {
     identityId: '019b2a3c-4d5e-7f60-8a1b-0000000000g1',
@@ -122,6 +122,19 @@ const network = () => {
         });
         return json({ id: 'review-1' }, 201, {
           location: '/v1/knowledge/publications/publication-1',
+        });
+      }
+      if (pathname === '/v1/knowledge/projections/publication-1') {
+        return json({
+          publication: {
+            id: 'publication-1',
+            revisionId: 'revision-1',
+            state: 'published',
+            audience: 'public',
+          },
+          revision: { id: 'revision-1' },
+          sources: [{ id: SOURCE_ID }],
+          claim: { sourceIds: [SOURCE_ID] },
         });
       }
     }
@@ -571,6 +584,39 @@ describe('OBARITO Living Knowledge Network journey', () => {
         duplicate: false,
       }),
     ]);
+  });
+
+  it('matches review rediscovery scope to the approved audience', async () => {
+    const { state, fetcher } = network();
+    const server = app(fetcher);
+    const revisionId = '019b2a3c-4d5e-7f60-8a1b-2c3d4e5f6b31';
+    const publicReview = `/obarito service review ${JSON.stringify({
+      revisionId,
+      ifMatch: '"1"',
+      decision: 'approve',
+      note: 'Verified',
+      audience: 'public',
+      query: 'where can I test my well water',
+    })}`;
+    await ask(server, 'amina', publicReview);
+    expect(state.searches.at(-1).body).toMatchObject({
+      query: 'where can I test my well water',
+      scope: 'public',
+    });
+
+    const privateReview = `/obarito service review ${JSON.stringify({
+      revisionId,
+      ifMatch: '"1"',
+      decision: 'approve',
+      note: 'Verified',
+      audience: 'private',
+      query: 'where can I test my private report',
+    })}`;
+    await ask(server, 'amina', privateReview);
+    expect(state.searches.at(-1).body).toMatchObject({
+      query: 'where can I test my private report',
+      scope: 'tenant',
+    });
   });
 
   it('uses dominant Bengali content when the browser transport defaults to English', async () => {

@@ -1022,7 +1022,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
         const searchItems = await searchService({
           query: {
             query: reviewed.payload,
-            scope: payload.audience === 'public' ? 'public' : 'tenant',
+            scope: command.payload.audience === 'public' ? 'public' : 'tenant',
             languages: ['en'],
             limit: 10,
             cursor: null,

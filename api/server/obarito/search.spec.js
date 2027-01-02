@@ -77,6 +77,7 @@ describe('OBARITO Search Intelligence commands', () => {
           },
         }),
       )
+      .mockResolvedValueOnce(response({ id: 'consent-1', publicRetrieval: true }))
       .mockResolvedValueOnce(response({ id: 'entity-1', version: 7 }));
     const command = parseCommand(
       `/obarito service register ${JSON.stringify({
@@ -119,6 +120,21 @@ describe('OBARITO Search Intelligence commands', () => {
     });
     expect(fetcher).toHaveBeenNthCalledWith(
       3,
+      'https://knowledge.obarito.test/v1/knowledge/contributions/contribution-1/consent',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'x-obarito-consumer-type': 'experience',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
+        }),
+        body: JSON.stringify({ publicRetrieval: true, localizations: [] }),
+      }),
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      4,
       'https://knowledge.obarito.test/v1/knowledge/entities/entity-1',
       expect.objectContaining({
         headers: expect.objectContaining({
@@ -130,6 +146,39 @@ describe('OBARITO Search Intelligence commands', () => {
         }),
       }),
     );
+  });
+
+  it('does not consent when correction rights do not authorize public retrieval', async () => {
+    const fetcher = jest
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          contribution: {
+            id: 'correction-private',
+            entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+            revisionId: 'revision-private',
+            state: 'pending',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({ id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde', version: 9 }),
+      );
+    const command = parseCommand(
+      `/obarito service correct ${JSON.stringify({
+        entityId: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
+        entityVersion: 8,
+        language: 'en',
+        predicate: 'description',
+        value: 'Private corrected value',
+        attribution: 'Caller correction',
+        rights: { ...rights, publicAuthorized: false },
+        query: 'find the private correction',
+      })}`,
+    );
+    await correctService({ command, actor, config, fetcher });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.every(([url]) => !String(url).endsWith('/consent'))).toBe(true);
   });
 
   it('reuses the exact entity and version for correction', async () => {
@@ -149,6 +198,7 @@ describe('OBARITO Search Intelligence commands', () => {
           },
         }),
       )
+      .mockResolvedValueOnce(response({ id: 'consent-2', publicRetrieval: true }))
       .mockResolvedValueOnce(response({ id: '018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde', version: 9 }));
     const command = parseCommand(
       `/obarito service correct ${JSON.stringify({
@@ -178,6 +228,21 @@ describe('OBARITO Search Intelligence commands', () => {
     );
     expect(fetcher).toHaveBeenNthCalledWith(
       2,
+      'https://knowledge.obarito.test/v1/knowledge/contributions/correction-1/consent',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          authorization: `Bearer ${config.knowledge.contributorToken}`,
+          'x-obarito-consumer-type': 'experience',
+          'x-obarito-contributor-id': actor.identityId,
+          'x-identity-id': actor.identityId,
+          'x-tenant-id': actor.tenantId,
+        }),
+        body: JSON.stringify({ publicRetrieval: true, localizations: [] }),
+      }),
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      3,
       'https://knowledge.obarito.test/v1/knowledge/entities/018f27a2-91ec-7d25-a4f1-8f6c9c0a1bde',
       expect.objectContaining({
         headers: expect.objectContaining({

@@ -247,6 +247,21 @@ const registerService = async ({ command, actor, config, fetcher }) => {
     },
     timeoutMs: config.knowledge.timeoutMs,
   });
+  const contribution = submitted.body.contribution ?? submitted.body;
+  if (payload.rights.publicAuthorized) {
+    await call({
+      fetcher,
+      url: knowledgeUrl(config, `/contributions/${encodeURIComponent(contribution.id)}/consent`),
+      method: 'POST',
+      headers: {
+        'content-type': JSON_TYPE,
+        ...knowledgeHeaders({ config, actor, contributor: true }),
+        'idempotency-key': idempotency(),
+      },
+      body: { publicRetrieval: true, localizations: [] },
+      timeoutMs: config.knowledge.timeoutMs,
+    });
+  }
   const entity = await call({
     fetcher,
     url: knowledgeUrl(config, `/entities/${encodeURIComponent(created.body.id)}`),
@@ -279,6 +294,21 @@ const correctService = async ({ command, actor, config, fetcher }) => {
     },
     timeoutMs: config.knowledge.timeoutMs,
   });
+  const contribution = submitted.body.contribution ?? submitted.body;
+  if (payload.rights.publicAuthorized) {
+    await call({
+      fetcher,
+      url: knowledgeUrl(config, `/contributions/${encodeURIComponent(contribution.id)}/consent`),
+      method: 'POST',
+      headers: {
+        'content-type': JSON_TYPE,
+        ...knowledgeHeaders({ config, actor, contributor: true }),
+        'idempotency-key': idempotency(),
+      },
+      body: { publicRetrieval: true, localizations: [] },
+      timeoutMs: config.knowledge.timeoutMs,
+    });
+  }
   const entity = await call({
     fetcher,
     url: knowledgeUrl(config, `/entities/${encodeURIComponent(payload.entityId)}`),
@@ -395,7 +425,19 @@ const publishService = async ({ contribution, actor, config, fetcher }) => {
     },
     timeoutMs: config.knowledge.timeoutMs,
   });
-  const revisionId = submitted.body.revisionId ?? submitted.body.id;
+  const normalized = submitted.body.contribution ?? submitted.body;
+  await call({
+    fetcher,
+    url: knowledgeUrl(config, `/contributions/${encodeURIComponent(normalized.id)}/consent`),
+    method: 'POST',
+    headers: {
+      ...headers,
+      'idempotency-key': idempotency(),
+    },
+    body: { publicRetrieval: true, localizations: [] },
+    timeoutMs: config.knowledge.timeoutMs,
+  });
+  const revisionId = normalized.revisionId ?? normalized.id;
   const approved = await call({
     fetcher,
     url: knowledgeUrl(config, `/revisions/${encodeURIComponent(revisionId)}/reviews`),

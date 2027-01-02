@@ -1,5 +1,6 @@
 const {
   parseCommand,
+  publicationItems,
   lexicalService,
   registerService,
   correctService,
@@ -51,8 +52,21 @@ describe('OBARITO Search Intelligence commands', () => {
     expect(source).not.toContain("scope: payload.audience");
   });
 
+  it('keeps only duplicate rows for the exact revised publication', () => {
+    const oldPublication = '018f27a2-91ec-7d25-a4f1-8f6c9c0a1b01';
+    const newPublication = '018f27a2-91ec-7d25-a4f1-8f6c9c0a1b02';
+    const items = [
+      { publicationId: oldPublication, title: 'Superseded', citation: { revisionId: 'old' } },
+      { publicationId: newPublication, title: 'Revised', citation: { revisionId: 'new' } },
+      { publicationId: newPublication, title: 'Revised duplicate', citation: { revisionId: 'new' } },
+    ];
+    expect(publicationItems(items, newPublication)).toEqual([items[1], items[2]]);
+    expect(publicationItems(items, '018f27a2-91ec-7d25-a4f1-8f6c9c0a1b99')).toEqual([]);
+  });
+
   it('preserves the projection entity version on only the exact matched citation', () => {
     const source = fs.readFileSync(path.join(__dirname, 'inference.js'), 'utf8');
+    expect(source).toContain('const exactItems = publicationItems(');
     expect(source).toContain('reviewed.publication?.entity?.version');
     expect(source).toContain('citation: { ...item.citation, entityVersion }');
     expect(source).toContain('entityVersion: hit.citation.entityVersion');

@@ -23,6 +23,7 @@ const {
   correctService,
   lexicalService,
   parseCommand,
+  publicationItems,
   registerService,
   reviewService,
   searchService,
@@ -1037,12 +1038,19 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
           session: sessionValue(req),
           expectedPublicationId: reviewed.publication?.publication?.id,
         });
+        const exactItems = publicationItems(
+          searchItems,
+          reviewed.publication?.publication?.id,
+        );
+        if (exactItems.length === 0) {
+          return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');
+        }
         const entityVersion =
           reviewed.publication?.entity?.version ??
           reviewed.publication?.publication?.entity?.version;
         request.searchItems =
           Number.isSafeInteger(entityVersion) && entityVersion > 0
-            ? searchItems.map((item) =>
+            ? exactItems.map((item) =>
                 publicationIdOf(item) === reviewed.publication?.publication?.id
                   ? {
                       ...item,
@@ -1050,7 +1058,7 @@ const createInferenceRouter = ({ config, fetcher = fetch } = {}) => {
                     }
                   : item,
               )
-            : searchItems;
+            : exactItems;
         request.evidence = evidenceFrom(searchItems);
         if (request.evidence.length === 0) {
           return safeError(res, 404, 'SERVICE_DISCOVERY_EMPTY');

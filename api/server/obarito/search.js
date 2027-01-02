@@ -368,6 +368,15 @@ const reviewService = async ({ command, actor, config, fetcher }) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const publicationItems = (items, publicationId) =>
+  Array.isArray(items) && typeof publicationId === 'string'
+    ? items.filter(
+        (item) =>
+          item?.publicationId === publicationId ||
+          item?.citation?.publicationId === publicationId,
+      )
+    : [];
+
 const PUBLIC_RIGHTS = {
   retrieve: true,
   redistribute: true,
@@ -519,6 +528,7 @@ module.exports = {
   correctService,
   lexicalService,
   parseCommand,
+  publicationItems,
   publishService,
   registerService,
   reviewService,
